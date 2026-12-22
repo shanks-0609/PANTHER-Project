@@ -12,7 +12,7 @@ from monai.data import CacheDataset, DataLoader, Dataset
 from monai.losses import DiceCELoss
 from monai.utils import set_determinism
 
-from .data import build_model, transforms
+from .data import PATCH, build_model, transforms
 from .data_audit import MANIFEST, load_split
 
 ENCODER = ("enc1.", "enc2.", "enc3.", "enc4.", "bottleneck.")
@@ -51,13 +51,15 @@ def train(args):
         rows = rows[:1]
     cache_rate = getattr(args, "cache_rate", 0)
     sw_batch_size = getattr(args, "sw_batch_size", 1)
+    patch_size = tuple(getattr(args, "train_patch", PATCH))
+    fine_tune = getattr(args, "fine_tune", None)
 
     def dataset(cases, transform):
         if cache_rate and not args.smoke:
             return CacheDataset(cases, transform, cache_rate=cache_rate, num_workers=1)
         return Dataset(cases, transform)
 
-    loader = DataLoader(dataset(rows, transforms(True, args.pretrain)), batch_size=1, shuffle=True)
+    loader = DataLoader(dataset(rows, transforms(True, args.pretrain, patch_size)), batch_size=1, shuffle=True)
     if not args.pretrain and not args.smoke:
         from .evaluate import validate
         val = DataLoader(dataset(load_split(args.task, "val"), transforms()), batch_size=1)
@@ -67,12 +69,19 @@ def train(args):
         model.output_conv = torch.nn.Conv3d(model.output_conv.in_channels, 1, 1)
     if args.init:
         initialize(model, args.init, args.task, digest)
+    if fine_tune:
+        checkpoint = torch.load(fine_tune, weights_only=True, map_location="cpu")
+        if (checkpoint.get("manifest_sha256") != digest or checkpoint.get("task") != args.task
+                or checkpoint.get("pretrain") is not False):
+            raise ValueError("Fine-tuning requires a supervised checkpoint from this task and split")
+        model.load_state_dict(checkpoint["model_state_dict"])
     model.to(device)
+    learning_rate = 1e-4 if fine_tune else 3e-4
     optimizer = torch.optim.AdamW([
         {"params": [p for k, p in model.named_parameters() if k.startswith(ENCODER)],
-         "lr": 1e-5 if args.init and args.task == 2 else 3e-4},
+         "lr": 1e-5 if args.init and args.task == 2 else learning_rate},
         {"params": [p for k, p in model.named_parameters() if not k.startswith(ENCODER)]},
-    ], lr=3e-4, weight_decay=1e-4)
+    ], lr=learning_rate, weight_decay=1e-4)
     criterion = DiceCELoss(include_background=False, to_onehot_y=True, softmax=True)
     scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
     run = MANIFEST.parent / "runs" / uuid4().hex
@@ -107,7 +116,10 @@ def train(args):
             if args.smoke:
                 if not torch.isfinite(norm) or norm.item() == 0:
                     raise FloatingPointError("Invalid gradient")
-                print(f"{device}: one training step, loss={total:.5f}, gradient norm={norm:.5f}")
+                memory = (f", peak reserved={torch.cuda.max_memory_reserved() / 2**20:.0f} MiB"
+                          if device.type == "cuda" else "")
+                print(f"{device}: patch {tuple(image.shape[2:])}, one training step, "
+                      f"loss={total:.5f}, gradient norm={norm:.5f}{memory}")
                 return
             if step % 25 == 0 or step == len(loader):
                 print(f"Epoch {epoch}/{args.epochs}, patch {step}/{len(loader)}, "
@@ -131,7 +143,8 @@ def train(args):
         if score > best:
             best = score
             torch.save(dict(record, model_state_dict=model.state_dict(), task=args.task,
-                            manifest_sha256=digest, pretrain=args.pretrain), run / "best.tmp")
+                            manifest_sha256=digest, pretrain=args.pretrain,
+                            train_patch=patch_size, sw_batch_size=sw_batch_size), run / "best.tmp")
             (run / "best.tmp").replace(run / "best.pt")
 
 
@@ -142,12 +155,19 @@ if __name__ == "__main__":
     parser.add_argument("--pretrain", action="store_true")
     parser.add_argument("--smoke", action="store_true", help="One real patch update without saving")
     parser.add_argument("--init", type=Path)
+    parser.add_argument("--fine-tune", type=Path, help="Start from a supervised checkpoint of the same task and split")
+    parser.add_argument("--train-patch", nargs=3, type=int, default=PATCH, metavar=("X", "Y", "Z"),
+                        help="Training patch dimensions, in voxels")
     parser.add_argument("--sw-batch-size", type=int, default=1, help="MRI patches per validation pass")
     parser.add_argument("--cache-rate", type=float, default=0,
                         help="Fraction of preprocessed scans held in RAM, from 0 to 1")
     options = parser.parse_args()
     if options.sw_batch_size < 1 or not 0 <= options.cache_rate <= 1:
         parser.error("Use a positive --sw-batch-size and --cache-rate between 0 and 1")
+    if any(edge < 32 or edge % 16 for edge in options.train_patch):
+        parser.error("Training patch dimensions must be multiples of 16 and at least 32")
+    if options.fine_tune and (options.init or options.pretrain):
+        parser.error("--fine-tune is for supervised training and cannot be combined with --init")
     if options.epochs < 1 or (options.pretrain and (options.task != 1 or options.init)):
         parser.error("Use positive epochs and pretrain only on Task 1 without --init")
     train(options)

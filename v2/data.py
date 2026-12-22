@@ -15,7 +15,7 @@ def build_model():
                            features=(32, 64, 128, 256, 512), dropout=0.2)
 
 
-def transforms(train=False, pretrain=False):
+def transforms(train=False, pretrain=False, patch_size=PATCH):
     keys = ("image", "label")
     ops = [
         T.LoadImaged(keys, reader="ITKReader", ensure_channel_first=True, allow_missing_keys=True),
@@ -26,14 +26,14 @@ def transforms(train=False, pretrain=False):
     if train:
         if pretrain:
             ops.extend([
-                T.SpatialPadd("image", PATCH),
-                T.RandSpatialCropd("image", PATCH, random_size=False),
+                T.SpatialPadd("image", patch_size),
+                T.RandSpatialCropd("image", patch_size, random_size=False),
             ])
         else:
             ops.extend([
-                T.SpatialPadd(keys, PATCH),
+                T.SpatialPadd(keys, patch_size),
                 # Half the centers target tumor. Sample pancreas explicitly as a hard negative.
-                T.RandCropByLabelClassesd(keys, "label", PATCH, ratios=(1, 2, 1),
+                T.RandCropByLabelClassesd(keys, "label", patch_size, ratios=(1, 2, 1),
                                           num_classes=3, num_samples=1,
                                           max_samples_per_class=100000),
                 T.RandFlipd(keys, prob=0.5, spatial_axis=0),
