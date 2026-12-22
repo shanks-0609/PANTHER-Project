@@ -110,7 +110,8 @@ def train(args):
         score = -record["loss"]
         if not args.pretrain:
             validation_started = perf_counter()
-            score = record["tumor_dice"] = validate(model, val, device)
+            record.update(validate(model, val))
+            score = record["tumor_dice"]
             record["validation_seconds"] = round(perf_counter() - validation_started, 2)
         if device.type == "cuda":
             record["cuda_peak_reserved_mib"] = round(torch.cuda.max_memory_reserved() / 2**20)

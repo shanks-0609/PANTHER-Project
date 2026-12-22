@@ -38,15 +38,22 @@ def native_prediction(model, images):
 
 
 @torch.inference_mode()
-def validate(model, val_loader, device):
+def validate(model, val_loader):
     """Use the same native-grid predictions as the standalone evaluator."""
     scores = []
+    empty = 0
     for batch in val_loader:
         mask = native_prediction(model, batch["image"])
         label = sitk.ReadImage(str(batch["label"].meta["filename_or_obj"][0]))
-        scores.append(dice(sitk.GetArrayViewFromImage(mask) == 1,
-                           sitk.GetArrayViewFromImage(label) == 1))
-    return sum(scores) / len(scores)
+        predicted_tumor = sitk.GetArrayViewFromImage(mask) == 1
+        empty += int(not predicted_tumor.any())
+        scores.append(dice(predicted_tumor, sitk.GetArrayViewFromImage(label) == 1))
+    return {
+        "tumor_dice": sum(scores) / len(scores),
+        "validation_cases": len(scores),
+        "empty_predictions": empty,
+        "zero_overlap_cases": scores.count(0.0),
+    }
 
 
 def evaluate(checkpoint, export=False):
