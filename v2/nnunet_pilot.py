@@ -65,7 +65,8 @@ def score_holdout(predictor, cases, out):
     return rows
 
 
-def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None):
+def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None,
+        tumor_centered=False, max_zero_overlap=None):
     experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
@@ -97,6 +98,18 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
     trainer.num_iterations_per_epoch = split["training_count"]
     trainer.num_val_iterations_per_epoch = 1
     trainer.on_train_start()
+    if tumor_centered:
+        # This pilot uses a single-threaded augmenter, so its training loader is local.
+        # Keep random patches unchanged. Only foreground-forced crops select tumor.
+        training_loader = trainer.dataloader_train.data_loader
+        original_get_bbox = training_loader.get_bbox
+        tumor_class = spec["labels"]["tumor"]
+
+        def tumor_bbox(identifier, data_shape, force_fg, overwrite_class=None, verbose=False):
+            selected = tumor_class if force_fg else overwrite_class
+            return original_get_bbox(identifier, data_shape, force_fg, selected, verbose)
+
+        training_loader.get_bbox = tumor_bbox
     completed_before = 0
     starting_lr = trainer.initial_lr
     previous = None
@@ -135,6 +148,8 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         "target_dice": target_dice,
         "minimum_epoch_before_early_stop": min_epoch,
         "patience": patience,
+        "tumor_centered_foreground": tumor_centered,
+        "max_zero_overlap_for_selection": max_zero_overlap,
     }
     write_json(experiment / "config.json", config)
 
@@ -179,7 +194,8 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
                           cooling_seconds=cooling_seconds, summary=summarize(rows),
                           zero_overlap_cases=sum(row["dice"] == 0 for row in rows),
                           cuda_peak_training_reserved_mib=peak_training_reserved)
-            if record["summary"]["dice"] > best_dice:
+            within_miss_budget = max_zero_overlap is None or record["zero_overlap_cases"] <= max_zero_overlap
+            if record["summary"]["dice"] > best_dice and within_miss_budget:
                 best_dice = record["summary"]["dice"]
                 best_epoch = epoch
                 stored = experiment / f"best-at-epoch-{epoch:02d}"
@@ -223,6 +239,10 @@ if __name__ == "__main__":
     parser.add_argument("--target-dice", type=float)
     parser.add_argument("--min-epoch", type=int, default=1)
     parser.add_argument("--patience", type=int)
+    parser.add_argument("--tumor-centered", action="store_true",
+                        help="Center foreground-forced training crops on tumor voxels")
+    parser.add_argument("--max-zero-overlap", type=int,
+                        help="Require this many or fewer zero-overlap scans when promoting a checkpoint")
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("--epochs must be positive")
@@ -232,5 +252,7 @@ if __name__ == "__main__":
         parser.error("--patience must be positive")
     if args.target_dice is not None and not 0 < args.target_dice <= 1:
         parser.error("--target-dice must be in (0, 1]")
+    if args.max_zero_overlap is not None and args.max_zero_overlap < 0:
+        parser.error("--max-zero-overlap must be nonnegative")
     run(args.workspace.resolve(), args.epochs, args.resume, args.target_dice,
-        args.min_epoch, args.patience)
+        args.min_epoch, args.patience, args.tumor_centered, args.max_zero_overlap)
