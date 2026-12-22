@@ -2,7 +2,20 @@
 
 The project asks how closely a model can trace a pancreatic tumor on a 3D MRI. A useful first check is whether it can distinguish the tumor from the surrounding pancreas.
 
-**Use [v2](v2/) for new experiments.** The original implementation merged both structures. Its foreground scores cannot establish tumor accuracy. The original project and demo are historical artifacts. No corrected validation benchmark is available yet.
+**Use [v2](v2/) for new experiments.** The original implementation merged both structures. Its foreground scores cannot establish tumor accuracy. The original project and demo are historical artifacts. The corrected Task 1 benchmark uses a fixed 73/19 development split with tumor-only scoring on the original MRI grid.
+
+## Current evidence
+
+| Result on the 19-scan development split | Mean tumor Dice | Zero-overlap scans |
+| --- | ---: | ---: |
+| [Attention U-Net after 25 epochs](v2/PATCH_SIZE_RESULTS.md) | 0.19834 | 4/19 |
+| [nnU-Net after 25 epochs](v2/NNUNET_25_EPOCH_RESULTS.md) | 0.39761 | 4/19 |
+| [Continued nnU-Net, best at epoch 52](v2/NNUNET_CONTINUATION_RESULTS.md) | **0.47302** | **2/19** |
+| [Same epoch-52 checkpoint with mirroring](v2/NNUNET_MIRRORING_RESULTS.md) | 0.46527 | 3/19 |
+
+The best verified configuration uses the epoch-52 checkpoint and standard inference. The [tumor-centered sampling trial](v2/NNUNET_TUMOR_SAMPLING.md) tests a training change motivated by its two missed tumors.
+
+The 19 scans are a development set because they guided checkpoint selection, early stopping and experiment choice. These scores cannot be ranked against the hidden challenge test. See the [evaluation plan](v2/EVALUATION_PLAN.md).
 
 ## What counts as progress
 
