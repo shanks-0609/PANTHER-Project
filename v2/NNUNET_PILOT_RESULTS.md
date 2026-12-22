@@ -33,3 +33,13 @@ python -m v2.nnunet_pilot v2/local/nnunet-pilot
 The local workspace holds copied training data, plans, weights, exported masks and per-scan results. Only the aggregate comparison belongs in the public repository.
 
 For the 15-epoch experiment, reuse the prepared workspace and run `python -m v2.nnunet_pilot v2/local/nnunet-pilot --epochs 15`. Each experiment uses a fresh output directory. Its best checkpoint is selected by full-volume held-out tumor Dice after each epoch. The initial one-epoch pilot remains available in the original workspace.
+
+## Final continuation
+
+Resume from the locally verified epoch-23 report with saved optimizer and CUDA scaler state. This uses the checkpoint learning rate as the starting rate for a fresh polynomial decay. The restart keeps the split and model configuration fixed. It can stop from epoch 50 onward once the best full-volume validation Dice reaches 0.50 or after 15 epochs without a new best, with a cap of 100 total epochs.
+
+~~~powershell
+python -m v2.nnunet_pilot v2/local/nnunet-pilot --epochs 100 --resume v2/local/nnunet-pilot/experiment-25-uqicvuo7/best.json --target-dice 0.5 --min-epoch 50 --patience 15
+~~~
+
+The resume report and checkpoint paths are local to the workspace. Experiments use separate output directories and save periodic resumable checkpoints.

@@ -65,7 +65,7 @@ def score_holdout(predictor, cases, out):
     return rows
 
 
-def run(workspace, epochs):
+def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None):
     experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
@@ -77,7 +77,9 @@ def run(workspace, epochs):
     import torch
     from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
     from nnunetv2.run.run_training import get_trainer_from_args
+    from nnunetv2.training.lr_scheduler.polylr import PolyLRScheduler
     from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import outputs_to_host
+    from nnunetv2.utilities.checkpoints import load_checkpoint_file
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is required for this laptop experiment")
@@ -95,6 +97,32 @@ def run(workspace, epochs):
     trainer.num_iterations_per_epoch = split["training_count"]
     trainer.num_val_iterations_per_epoch = 1
     trainer.on_train_start()
+    completed_before = 0
+    starting_lr = trainer.initial_lr
+    previous = None
+    if resume:
+        previous = read_json(resume)
+        if previous["split"] != split:
+            raise ValueError("Resume checkpoint belongs to another split")
+        checkpoint = load_checkpoint_file(previous["checkpoint"], map_location="cpu")
+        completed_before = checkpoint["current_epoch"]
+        if completed_before != previous["epoch"] or completed_before >= epochs:
+            raise ValueError("Checkpoint epoch must match the resume report and precede the new cap")
+        if not checkpoint.get("optimizer_state") or not checkpoint.get("grad_scaler_state"):
+            raise ValueError("Checkpoint lacks optimizer or CUDA scaler state")
+        trainer.load_checkpoint(checkpoint)
+        del checkpoint
+        starting_lr = trainer.optimizer.param_groups[0]["lr"]
+
+        class ContinuationSchedule(PolyLRScheduler):
+            def step(self, current_step=None):
+                offset = 0 if current_step is None else current_step - completed_before
+                super().step(offset)
+
+        trainer.lr_scheduler = ContinuationSchedule(
+            trainer.optimizer, starting_lr, epochs - completed_before)
+        print(f"Restored epoch {completed_before} model, optimizer and scaler. "
+              f"Continuing at epoch {completed_before + 1}, initial LR {starting_lr:.6f}.", flush=True)
     config = {
         "nnunet_version": version("nnunetv2"),
         "training_updates_per_epoch": trainer.num_iterations_per_epoch,
@@ -102,14 +130,23 @@ def run(workspace, epochs):
         "batch_size": trainer.batch_size,
         "planned_epochs": epochs,
         "split": split,
+        "completed_before": completed_before,
+        "starting_lr": starting_lr,
+        "target_dice": target_dice,
+        "minimum_epoch_before_early_stop": min_epoch,
+        "patience": patience,
     }
     write_json(experiment / "config.json", config)
 
     predictor = nnUNetPredictor(use_mirroring=False, perform_everything_on_device=False,
                                allow_tqdm=False, device=torch.device("cuda"))
-    best_dice = -1.
+    best_dice = previous["summary"]["dice"] if previous else -1.
+    best_epoch = completed_before
+    if previous:
+        write_json(experiment / "best.json", previous)
     run_started = perf_counter()
-    for epoch in range(1, epochs + 1):
+    stop_reason = "epoch cap"
+    for epoch in range(completed_before + 1, epochs + 1):
         cooling_seconds = cool_if_needed()
         trainer.set_deep_supervision_enabled(True)
         trainer.on_epoch_start()
@@ -144,6 +181,7 @@ def run(workspace, epochs):
                           cuda_peak_training_reserved_mib=peak_training_reserved)
             if record["summary"]["dice"] > best_dice:
                 best_dice = record["summary"]["dice"]
+                best_epoch = epoch
                 stored = experiment / f"best-at-epoch-{epoch:02d}"
                 shutil.copytree(temporary, stored)
                 checkpoint = Path(trainer.output_folder) / f"holdout_best_epoch_{epoch:02d}.safetensors"
@@ -154,17 +192,45 @@ def run(workspace, epochs):
         with (experiment / "epochs.jsonl").open("a", encoding="utf-8") as history:
             print(json.dumps(record, allow_nan=False), file=history)
         print(f"Holdout epoch {epoch}/{epochs}: {json.dumps(record, allow_nan=False)}", flush=True)
+        if epoch % 5 == 0:
+            trainer.current_epoch -= 1
+            try:
+                trainer.save_checkpoint(str(Path(trainer.output_folder) / "continuation_progress.safetensors"))
+                write_json(experiment / "progress.json",
+                           dict(config, **record, checkpoint=str(
+                               Path(trainer.output_folder) / "continuation_progress.safetensors"), cases=rows))
+            finally:
+                trainer.current_epoch += 1
+        if epoch >= min_epoch:
+            if target_dice is not None and best_dice >= target_dice:
+                stop_reason = "target Dice reached"
+                break
+            if patience is not None and epoch - best_epoch >= patience:
+                stop_reason = f"no improvement for {patience} epochs"
+                break
 
     trainer.on_train_end()
     write_json(experiment / "completion.json",
-               dict(epochs=epochs, elapsed_seconds=perf_counter() - run_started))
+               dict(epochs=epoch, completed_before=completed_before, stop_reason=stop_reason,
+                    elapsed_seconds=perf_counter() - run_started))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--resume", type=Path, help="An experiment best.json with a resumable checkpoint")
+    parser.add_argument("--target-dice", type=float)
+    parser.add_argument("--min-epoch", type=int, default=1)
+    parser.add_argument("--patience", type=int)
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("--epochs must be positive")
-    run(args.workspace.resolve(), args.epochs)
+    if not 1 <= args.min_epoch <= args.epochs:
+        parser.error("--min-epoch must be positive and no greater than the cap")
+    if args.patience is not None and args.patience < 1:
+        parser.error("--patience must be positive")
+    if args.target_dice is not None and not 0 < args.target_dice <= 1:
+        parser.error("--target-dice must be in (0, 1]")
+    run(args.workspace.resolve(), args.epochs, args.resume, args.target_dice,
+        args.min_epoch, args.patience)
