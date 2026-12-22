@@ -1,2 +1,58 @@
-# PANTHER-Project
-PANTHER: AI-Driven Pancreatic Tumor Segmentation on MRI 3D Attention U-Net for pancreatic tumor segmentation on MRI (PANTHER challenge). Includes self-supervised pretraining (Models Genesis), differential-LR transfer learning from diagnostic T1 MRI to MR-Linac T2 MRI, combined Dice+CE loss, and MONAI-based pipeline. Built with PyTorch &amp; MONAI.
+# PANTHER · Pancreatic tumor segmentation on MRI
+
+The project asks how closely a model can trace a pancreatic tumor on a 3D MRI. A useful first check is whether it can distinguish the tumor from the surrounding pancreas.
+
+**Use [v2](v2/) for new experiments.** The original implementation merged both structures. Its foreground scores cannot establish tumor accuracy. The original project and demo are historical artifacts. No corrected validation benchmark is available yet.
+
+## What counts as progress
+
+| Stage | Minimum evidence before proceeding |
+| --- | --- |
+| Data | Match each image to its mask by ID. Check size, position, direction, spacing and labels. Keep validation cases out of supervised training and pretraining. |
+| Pipeline | Pass the automated tests, including checkpoint reload and mask export. Verify finite loss and nonzero finite gradients on real patches from both tasks. |
+| Learning | On one fixed training patch, require lower loss and tumor Dice of at least 0.50 after 100 updates. Check for a nonempty prediction on that training scan. This is a debugging threshold, not an accuracy claim. |
+| Pilot | Run one complete Task 1 epoch. Reload the checkpoint, verify its score on all 19 validation cases and count missed tumors. Inspect a typical case and the largest errors before scaling up. |
+| Baseline | Compare with a matched nnU-Net run on identical splits and metrics. Include empty predictions, variation across cases, peak memory and inference time. Compare Task 2 transfer against training from scratch. |
+| Demo | Require aligned masks, reproducible results and documented failure cases. Use only approved examples. Research use only. |
+
+## Data
+
+Use the [PANTHER dataset](https://zenodo.org/records/15192302) under the repository root. Keep the original MHA files unchanged. Each task needs ImagesTr and LabelsTr. Task1 also needs ImagesTr_unlabeled.
+
+| Local audit | Training | Validation | Eligible unlabeled |
+| --- | ---: | ---: | ---: |
+| Task 1 · Diagnostic MRI | 73 | 19 | 290 |
+| Task 2 · MR-Linac | 40 | 10 | — |
+
+The audit found 142 aligned image and mask pairs. All masks contained background (0), tumor (1) and pancreas (2). The first filename field is a proxy for patient identity. The seeded split excluded 77 of 367 unlabeled scans by case ID. The audit reads MRI headers and all mask values. It cannot verify identity beyond those IDs or the quality of annotations.
+
+## Run from the repository root
+
+Tested with Python 3.14 and PyTorch 2.10.0 with CUDA 12.8. Install a PyTorch build compatible with your GPU before installing the remaining dependencies. Keep the data and local runs out of version control.
+
+~~~powershell
+python -m pip install -r v2/requirements.txt
+python -m unittest discover -s v2 -v
+python -m v2.data_audit
+python -m v2.train --task 1 --smoke
+python -m v2.train --task 2 --smoke
+python -m v2.train --task 1 --pretrain --smoke
+python -m v2.check_learning
+~~~
+
+Start the supervised pilot without pretraining to isolate the baseline.
+
+~~~powershell
+python -m v2.train --task 1 --epochs 1
+python -m v2.evaluate v2/local/runs/<run-id>/best.pt --export
+~~~
+
+Replace the placeholder with the run directory printed by training. Each run has its own configuration, history and best weights. Re-audit after any data change. The checkpoint fingerprint covers the split manifest including its local path, not the MRI file contents. Keep the dataset fixed throughout comparisons.
+
+Optional experiments use --pretrain for masked reconstruction on Task 1 and --init followed by a checkpoint path for encoder initialization or supervised Task 1 to Task 2 transfer. Legacy weights are incompatible.
+
+## Reading the results
+
+Tumor Dice measures overlap from zero to one. Validation and evaluation use the same overlapping windows and restore predictions to the original scan grid. Only class 1 counts. Export writes binary tumor masks. Reports include volume RMSE in mL, 5 mm surface Dice, mean symmetric surface distance and 95th percentile Hausdorff distance. Surface distances use boundary voxel centers with physical spacing. Empty predictions receive zero overlap on tumor cases and have undefined distances. Reports include the count of finite distances.
+
+These are local validation metrics. The [challenge](https://panther.grand-challenge.org/challenge-outcomes/) used hidden test data. Local surface calculations have not been verified against the official evaluator.
