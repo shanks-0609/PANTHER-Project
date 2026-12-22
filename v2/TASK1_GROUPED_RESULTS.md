@@ -70,3 +70,21 @@ The frozen 50-epoch checkpoint was evaluated once on 18 held-out scans. The spli
 | Tumor volume RMSE (mL) | 11.99 |
 
 Training and final scoring took 23.69 minutes after setup. Final scoring took 43.01 seconds. The GPU peaked at 78.81 °C and 4166 MiB in five-second samples.
+
+## Fold 4
+
+The frozen 50-epoch checkpoint was evaluated once on 18 held-out scans. The split fingerprint, held-out scan coverage, case-proxy separation and checkpoint backup passed verification.
+
+| Metric | Fold 4 |
+| --- | ---: |
+| Mean tumor Dice | 0.48093 |
+| Median tumor Dice | 0.57137 |
+| Scans with zero tumor overlap | 3/18 |
+| Empty tumor masks | 0/18 |
+| Mean 5 mm surface Dice | 0.58853 |
+| Mean HD95 (mm) | 46.51 |
+| Cases with finite distances | 18/18 |
+| Mean symmetric surface distance (mm) | 15.34 |
+| Tumor volume RMSE (mL) | 12.98 |
+
+Training and final scoring took 23.73 minutes after setup. Final scoring took 41.52 seconds. The GPU peaked at 79.28 °C and 4166 MiB in five-second samples.
