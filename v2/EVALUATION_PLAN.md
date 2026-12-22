@@ -20,3 +20,11 @@ The [challenge report](https://www.sciencedirect.com/science/article/pii/S136184
 ## Presentation
 
 Use a frozen model, a reproducible inference command, an example with reliable alignment, and a documented failure case for the research demo. Keep the public claim scoped to the verified split and label.
+
+## Frozen Task 1 fold protocol
+
+Run `python -m v2.freeze_task1_folds` after auditing the dataset. The five local fold manifests hold out each case proxy exactly once. The original 73/19 development manifest stays in place. The model configuration is frozen across folds. Use the standard plain-convolution 3D full-resolution nnU-Net planner with a 5 GB planning target, 50 epochs from scratch, one optimizer update per training case each epoch, and no inference mirroring. The 50-epoch budget is based on the development run, whose best checkpoint occurred near epoch 52. The fixed-budget run scores each full held-out fold only once, after epoch 50.
+
+For each fold, call `python -m v2.nnunet_dataset <workspace> --split-manifest <fold-manifest>`, run the planner on that workspace's training data only, and run `python -m v2.nnunet_pilot <workspace> --split-manifest <fold-manifest> --epochs 50 --final-only`. The same case-proxy grouping and all prediction rules apply to every fold. Pool case-level predictions only after all five folds complete and report both pooled and per-fold metrics.
+
+The previous model design and budget were informed by this dataset. Treat the resulting estimates as internal cross-validation. A test cohort independent of that development remains necessary for an external performance claim.

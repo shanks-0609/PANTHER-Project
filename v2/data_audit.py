@@ -97,11 +97,11 @@ def audit(root=DATA_ROOT):
     return result
 
 
-def load_split(task, split, root=DATA_ROOT):
+def load_split(task, split, root=DATA_ROOT, manifest=MANIFEST):
     root = Path(root).resolve()
-    if not MANIFEST.exists():
+    if not manifest.exists():
         raise FileNotFoundError("Run python -m v2.data_audit before training")
-    data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    data = json.loads(manifest.read_text(encoding="utf-8"))
     if root != Path(data["root"]):
         raise ValueError("Dataset root changed. Audit the dataset again.")
     rows = data[str(task)][split]

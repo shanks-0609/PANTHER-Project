@@ -66,7 +66,7 @@ def score_holdout(predictor, cases, out):
 
 
 def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None,
-        tumor_centered=False, max_zero_overlap=None):
+        tumor_centered=False, max_zero_overlap=None, manifest=MANIFEST, final_only=False):
     experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
@@ -88,10 +88,12 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
     np.random.seed(42)
     torch.set_num_threads(2)
     split = read_json(workspace / "split.json")
-    if split["split_sha256"] != hashlib.sha256(MANIFEST.read_bytes()).hexdigest():
+    if split["split_sha256"] != hashlib.sha256(manifest.read_bytes()).hexdigest():
         raise ValueError("The audited split changed after preparing the dataset")
     spec = read_json(workspace / "preprocessed" / DATASET / "dataset.json")
-    held_out = load_split(1, "val")
+    held_out = load_split(1, "val", manifest=manifest)
+    if len(held_out) != split["held_out_count"]:
+        raise ValueError("Held-out case count changed after preparation")
     trainer = get_trainer_from_args(DATASET, "3d_fullres", "all",
                                     plans_identifier="Panther5GB", device=torch.device("cuda"))
     trainer.num_epochs = epochs
@@ -150,6 +152,7 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         "patience": patience,
         "tumor_centered_foreground": tumor_centered,
         "max_zero_overlap_for_selection": max_zero_overlap,
+        "final_only": final_only,
     }
     write_json(experiment / "config.json", config)
 
@@ -180,6 +183,16 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
             trainer.on_validation_epoch_start()
             diagnostic = trainer.validation_step(next(trainer.dataloader_val))
             trainer.on_validation_epoch_end(outputs_to_host([diagnostic]))
+
+        if final_only and epoch < epochs:
+            trainer.on_epoch_end()
+            record = dict(epoch=epoch, train_seconds=training_seconds,
+                          cooling_seconds=cooling_seconds,
+                          cuda_peak_training_reserved_mib=peak_training_reserved)
+            with (experiment / "epochs.jsonl").open("a", encoding="utf-8") as history:
+                print(json.dumps(record, allow_nan=False), file=history)
+            print(f"Training epoch {epoch}/{epochs}: {json.dumps(record)}", flush=True)
+            continue
 
         trainer.set_deep_supervision_enabled(False)
         predictor.manual_initialization(trainer.network, trainer.plans_manager,
@@ -243,6 +256,9 @@ if __name__ == "__main__":
                         help="Center foreground-forced training crops on tumor voxels")
     parser.add_argument("--max-zero-overlap", type=int,
                         help="Require this many or fewer zero-overlap scans when promoting a checkpoint")
+    parser.add_argument("--split-manifest", type=Path, default=MANIFEST)
+    parser.add_argument("--final-only", action="store_true",
+                        help="Evaluate the held-out scans once, at the fixed final epoch")
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("--epochs must be positive")
@@ -254,5 +270,8 @@ if __name__ == "__main__":
         parser.error("--target-dice must be in (0, 1]")
     if args.max_zero_overlap is not None and args.max_zero_overlap < 0:
         parser.error("--max-zero-overlap must be nonnegative")
+    if args.final_only and any((args.resume, args.target_dice, args.patience, args.max_zero_overlap is not None)):
+        parser.error("--final-only is for fixed-duration runs without holdout-based selection")
     run(args.workspace.resolve(), args.epochs, args.resume, args.target_dice,
-        args.min_epoch, args.patience, args.tumor_centered, args.max_zero_overlap)
+        args.min_epoch, args.patience, args.tumor_centered, args.max_zero_overlap,
+        args.split_manifest.resolve(), args.final_only)

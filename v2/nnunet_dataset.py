@@ -10,10 +10,10 @@ from v2.data_audit import MANIFEST, load_split
 DATASET = "Dataset771_PantherTask1"
 
 
-def prepare(workspace):
-    training, held_out = (load_split(1, split) for split in ("train", "val"))
-    if len(training) != 73 or len(held_out) != 19:
-        raise ValueError("The pilot requires the audited 73/19 Task 1 split")
+def prepare(workspace, manifest=MANIFEST):
+    training, held_out = (load_split(1, split, manifest=manifest) for split in ("train", "val"))
+    if not training or not held_out:
+        raise ValueError("Both training and validation scans are required")
     root = workspace / "raw" / DATASET
     root.mkdir(parents=True, exist_ok=False)
     for name in ("imagesTr", "labelsTr"):
@@ -33,7 +33,7 @@ def prepare(workspace):
     }
     (root / "dataset.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
     provenance = {
-        "split_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+        "split_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         "training_count": len(training),
         "held_out_count": len(held_out),
     }
@@ -44,4 +44,6 @@ def prepare(workspace):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    prepare(parser.parse_args().workspace.resolve())
+    parser.add_argument("--split-manifest", type=Path, default=MANIFEST)
+    args = parser.parse_args()
+    prepare(args.workspace.resolve(), args.split_manifest.resolve())
