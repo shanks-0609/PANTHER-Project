@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from time import perf_counter
 from uuid import uuid4
 
 import torch
@@ -73,9 +74,12 @@ def train(args):
         print(run, flush=True)
     best = -math.inf
     for epoch in range(1, args.epochs + 1):
+        started = perf_counter()
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats()
         model.train()
         total = 0.
-        for batch in loader:
+        for step, batch in enumerate(loader, start=1):
             image = batch["image"].as_tensor().to(device)
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device.type, enabled=device.type == "cuda"):
@@ -97,11 +101,19 @@ def train(args):
                     raise FloatingPointError("Invalid gradient")
                 print(f"{device}: one training step, loss={total:.5f}, gradient norm={norm:.5f}")
                 return
+            if step % 25 == 0 or step == len(loader):
+                print(f"Epoch {epoch}/{args.epochs}, patch {step}/{len(loader)}, "
+                      f"mean loss {total / step:.4f}", flush=True)
 
-        record = {"epoch": epoch, "loss": total / len(loader)}
+        record = {"epoch": epoch, "loss": total / len(loader),
+                  "train_seconds": round(perf_counter() - started, 2)}
         score = -record["loss"]
         if not args.pretrain:
+            validation_started = perf_counter()
             score = record["tumor_dice"] = validate(model, val, device)
+            record["validation_seconds"] = round(perf_counter() - validation_started, 2)
+        if device.type == "cuda":
+            record["cuda_peak_reserved_mib"] = round(torch.cuda.max_memory_reserved() / 2**20)
         if not math.isfinite(score):
             raise FloatingPointError("Non-finite epoch score")
         print(record, flush=True)

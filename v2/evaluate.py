@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import mkdtemp
+from time import perf_counter
 
 import numpy as np
 import SimpleITK as sitk
@@ -69,15 +70,18 @@ def evaluate(checkpoint, export=False):
     rows = []
     images = [{"image": c["image"]} for c in cases]
     loader = DataLoader(Dataset(images, transforms(train=False)), batch_size=1)
-    for case, batch in zip(cases, loader, strict=True):
+    for index, (case, batch) in enumerate(zip(cases, loader, strict=True), start=1):
         key = Path(case["label"]).stem
+        started = perf_counter()
         pred = native_prediction(model, batch["image"])
+        prediction_seconds = round(perf_counter() - started, 2)
         label = sitk.ReadImage(case["label"])
         scores = tumor_metrics(sitk.GetArrayViewFromImage(pred),
                                sitk.GetArrayViewFromImage(label), label.GetSpacing()[::-1])
-        rows.append(dict(case=key, **scores))
+        rows.append(dict(case=key, prediction_seconds=prediction_seconds, **scores))
         if export:
             sitk.WriteImage(pred == 1, str(out / f"{key}.mha"), True)
+        print(f"Evaluated scan {index}/{len(cases)} in {prediction_seconds:.2f}s", flush=True)
     report = dict(task=task, split="val", epoch=state["epoch"], manifest_sha256=digest,
                   checkpoint_sha256=model_hash, summary=summarize(rows), cases=rows)
     (out / "results.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
