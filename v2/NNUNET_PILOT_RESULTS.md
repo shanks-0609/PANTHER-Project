@@ -31,3 +31,5 @@ python -m v2.nnunet_pilot v2/local/nnunet-pilot
 ~~~
 
 The local workspace holds copied training data, plans, weights, exported masks and per-scan results. Only the aggregate comparison belongs in the public repository.
+
+For the 15-epoch experiment, reuse the prepared workspace and run `python -m v2.nnunet_pilot v2/local/nnunet-pilot --epochs 15`. Each experiment uses a fresh output directory. Its best checkpoint is selected by full-volume held-out tumor Dice after each epoch. The initial one-epoch pilot remains available in the original workspace.

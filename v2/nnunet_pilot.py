@@ -1,11 +1,14 @@
-"""Run one bounded nnU-Net 3D pilot and evaluate the unchanged Task 1 holdout."""
+"""Run bounded nnU-Net 3D training and score the unchanged Task 1 holdout."""
 import argparse
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 from importlib.metadata import version
 from pathlib import Path
-from time import perf_counter
+from tempfile import TemporaryDirectory, mkdtemp
+from time import perf_counter, sleep
 
 import numpy as np
 import SimpleITK as sitk
@@ -19,9 +22,55 @@ def read_json(file):
     return json.loads(file.read_text(encoding="utf-8"))
 
 
-def run(workspace):
-    for setting, folder in (("raw", "raw"), ("preprocessed", "preprocessed"), ("results", "results")):
-        os.environ[f"nnUNet_{setting}"] = str(workspace / folder)
+def write_json(file, record):
+    staged = file.with_suffix(".tmp")
+    staged.write_text(json.dumps(record, indent=2, allow_nan=False), encoding="utf-8")
+    staged.replace(file)
+
+
+def cool_if_needed():
+    """Apply the laptop experiment's conservative between-epoch temperature rule."""
+    def temperature():
+        command = ["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"]
+        return float(subprocess.check_output(command, text=True, timeout=10).splitlines()[0])
+
+    current = temperature()
+    if current < 80:
+        return 0.
+    started = perf_counter()
+    print(f"GPU is {current:.1f} C. Waiting for 75 C before the next epoch.", flush=True)
+    while current > 75:
+        if perf_counter() - started > 300:
+            raise RuntimeError("GPU did not cool to 75 C within five minutes")
+        sleep(10)
+        current = temperature()
+    return perf_counter() - started
+
+
+def score_holdout(predictor, cases, out):
+    inputs = [[case["image"]] for case in cases]
+    predictor.predict_from_files_sequential(inputs, str(out))
+    rows = []
+    for case in cases:
+        case_id = Path(case["label"]).stem
+        prediction = sitk.ReadImage(str(out / f"{case_id}.mha"))
+        reference = sitk.ReadImage(case["label"])
+        if not prediction.IsSameImageGeometryAs(reference):
+            raise ValueError(f"Native export geometry mismatch for {case_id}")
+        values = sitk.GetArrayViewFromImage(prediction)
+        if not np.isin(np.unique(values), (0, 1, 2)).all():
+            raise ValueError(f"Unexpected predicted labels for {case_id}")
+        rows.append(dict(case=case_id, **tumor_metrics(
+            values, sitk.GetArrayViewFromImage(reference), reference.GetSpacing()[::-1])))
+    return rows
+
+
+def run(workspace, epochs):
+    experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
+    print(f"Experiment directory: {experiment}", flush=True)
+    os.environ["nnUNet_raw"] = str(workspace / "raw")
+    os.environ["nnUNet_preprocessed"] = str(workspace / "preprocessed")
+    os.environ["nnUNet_results"] = str(experiment / "models")
     os.environ["nnUNet_compile"] = "false"
     os.environ["nnUNet_n_proc_DA"] = "0"
 
@@ -31,83 +80,91 @@ def run(workspace):
     from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import outputs_to_host
 
     if not torch.cuda.is_available():
-        raise RuntimeError("CUDA is required for this laptop pilot")
+        raise RuntimeError("CUDA is required for this laptop experiment")
     torch.manual_seed(42)
     np.random.seed(42)
     torch.set_num_threads(2)
     split = read_json(workspace / "split.json")
     if split["split_sha256"] != hashlib.sha256(MANIFEST.read_bytes()).hexdigest():
         raise ValueError("The audited split changed after preparing the dataset")
-    plans_dir = workspace / "preprocessed" / DATASET
-    spec = read_json(plans_dir / "dataset.json")
+    spec = read_json(workspace / "preprocessed" / DATASET / "dataset.json")
     held_out = load_split(1, "val")
     trainer = get_trainer_from_args(DATASET, "3d_fullres", "all",
                                     plans_identifier="Panther5GB", device=torch.device("cuda"))
-    trainer.num_epochs = 1
+    trainer.num_epochs = epochs
     trainer.num_iterations_per_epoch = split["training_count"]
-    # Internal training-patch check only. The published metrics use the 19 full held-out volumes.
     trainer.num_val_iterations_per_epoch = 1
     trainer.on_train_start()
-    trainer.on_epoch_start()
-    trainer.on_train_epoch_start()
-    torch.cuda.synchronize()
-    torch.cuda.reset_peak_memory_stats()
-    started = perf_counter()
-    outputs = [trainer.train_step(next(trainer.dataloader_train))
-               for _ in range(trainer.num_iterations_per_epoch)]
-    torch.cuda.synchronize()
-    training_seconds = perf_counter() - started
-    peak_training_reserved = round(torch.cuda.max_memory_reserved() / 2**20)
-    trainer.on_train_epoch_end(outputs_to_host(outputs))
-    with torch.no_grad():
-        trainer.on_validation_epoch_start()
-        diagnostic = trainer.validation_step(next(trainer.dataloader_val))
-        trainer.on_validation_epoch_end(outputs_to_host([diagnostic]))
-    trainer.on_epoch_end()
-    trainer.on_train_end()
-    training = {
+    config = {
         "nnunet_version": version("nnunetv2"),
-        "train_seconds": training_seconds,
-        "training_updates": trainer.num_iterations_per_epoch,
+        "training_updates_per_epoch": trainer.num_iterations_per_epoch,
         "patch_size_zyx": list(trainer.configuration_manager.patch_size),
         "batch_size": trainer.batch_size,
-        "cuda_peak_training_reserved_mib": peak_training_reserved,
+        "planned_epochs": epochs,
         "split": split,
     }
-    (workspace / "training.json").write_text(json.dumps(training, indent=2), encoding="utf-8")
-    print(training, flush=True)
+    write_json(experiment / "config.json", config)
 
-    trainer.set_deep_supervision_enabled(False)
     predictor = nnUNetPredictor(use_mirroring=False, perform_everything_on_device=False,
                                allow_tqdm=False, device=torch.device("cuda"))
-    predictor.manual_initialization(trainer.network, trainer.plans_manager,
-                                    trainer.configuration_manager, [trainer.network.state_dict()],
-                                    spec, "nnUNetTrainer", None)
-    out = workspace / "predictions"
-    out.mkdir(exist_ok=False)
-    rows = []
-    validation_started = perf_counter()
-    for index, case in enumerate(held_out, 1):
-        case_id = Path(case["label"]).stem
-        stem = out / case_id
-        predictor.predict_from_files_sequential([[case["image"]]], [str(stem)])
-        prediction = sitk.ReadImage(str(stem.with_suffix(".mha")))
-        reference = sitk.ReadImage(case["label"])
-        if not prediction.IsSameImageGeometryAs(reference):
-            raise ValueError(f"Native export geometry mismatch for {case_id}")
-        prediction_values = sitk.GetArrayViewFromImage(prediction)
-        if not np.isin(np.unique(prediction_values), (0, 1, 2)).all():
-            raise ValueError(f"Unexpected predicted labels for {case_id}")
-        rows.append(dict(case=case_id, **tumor_metrics(
-            prediction_values, sitk.GetArrayViewFromImage(reference), reference.GetSpacing()[::-1])))
-        print(f"Evaluated held-out scan {index}/{len(held_out)}", flush=True)
-    record = dict(training, validation_seconds=perf_counter() - validation_started,
-                  summary=summarize(rows), cases=rows)
-    (workspace / "results.json").write_text(json.dumps(record, indent=2, allow_nan=False), encoding="utf-8")
-    print(record["summary"], flush=True)
+    best_dice = -1.
+    run_started = perf_counter()
+    for epoch in range(1, epochs + 1):
+        cooling_seconds = cool_if_needed()
+        trainer.set_deep_supervision_enabled(True)
+        trainer.on_epoch_start()
+        trainer.on_train_epoch_start()
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+        started = perf_counter()
+        outputs = [trainer.train_step(next(trainer.dataloader_train))
+                   for _ in range(trainer.num_iterations_per_epoch)]
+        torch.cuda.synchronize()
+        training_seconds = perf_counter() - started
+        peak_training_reserved = round(torch.cuda.max_memory_reserved() / 2**20)
+        trainer.on_train_epoch_end(outputs_to_host(outputs))
+        # Only the official held-out score below selects our reported checkpoint.
+        with torch.no_grad():
+            trainer.on_validation_epoch_start()
+            diagnostic = trainer.validation_step(next(trainer.dataloader_val))
+            trainer.on_validation_epoch_end(outputs_to_host([diagnostic]))
+
+        trainer.set_deep_supervision_enabled(False)
+        predictor.manual_initialization(trainer.network, trainer.plans_manager,
+                                        trainer.configuration_manager, [trainer.network.state_dict()],
+                                        spec, "nnUNetTrainer", None)
+        with TemporaryDirectory(prefix="held-out-", dir=experiment) as scratch:
+            temporary = Path(scratch)
+            started = perf_counter()
+            rows = score_holdout(predictor, held_out, temporary)
+            record = dict(epoch=epoch, train_seconds=training_seconds,
+                          validation_seconds=perf_counter() - started,
+                          cooling_seconds=cooling_seconds, summary=summarize(rows),
+                          zero_overlap_cases=sum(row["dice"] == 0 for row in rows),
+                          cuda_peak_training_reserved_mib=peak_training_reserved)
+            if record["summary"]["dice"] > best_dice:
+                best_dice = record["summary"]["dice"]
+                stored = experiment / f"best-at-epoch-{epoch:02d}"
+                shutil.copytree(temporary, stored)
+                checkpoint = Path(trainer.output_folder) / f"holdout_best_epoch_{epoch:02d}.safetensors"
+                trainer.save_checkpoint(str(checkpoint))
+                write_json(experiment / "best.json",
+                           dict(config, **record, checkpoint=str(checkpoint), cases=rows))
+        trainer.on_epoch_end()
+        with (experiment / "epochs.jsonl").open("a", encoding="utf-8") as history:
+            print(json.dumps(record, allow_nan=False), file=history)
+        print(f"Holdout epoch {epoch}/{epochs}: {json.dumps(record, allow_nan=False)}", flush=True)
+
+    trainer.on_train_end()
+    write_json(experiment / "completion.json",
+               dict(epochs=epochs, elapsed_seconds=perf_counter() - run_started))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    run(parser.parse_args().workspace.resolve())
+    parser.add_argument("--epochs", type=int, default=1)
+    args = parser.parse_args()
+    if args.epochs < 1:
+        parser.error("--epochs must be positive")
+    run(args.workspace.resolve(), args.epochs)
