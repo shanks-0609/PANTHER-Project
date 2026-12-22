@@ -43,12 +43,12 @@ def transforms(train=False, pretrain=False):
 
 
 @torch.inference_mode()
-def predict(model, images):
+def predict(model, images, sw_batch_size=1):
     """Stitch patches on CPU to avoid allocating the whole volume on GPU."""
     device = next(model.parameters()).device
     model.eval()
     with torch.autocast(device.type, enabled=device.type == "cuda"):
         return sliding_window_inference(
-            images.cpu(), PATCH, 1, model, overlap=0.5, mode="gaussian",
+            images.cpu(), PATCH, sw_batch_size, model, overlap=0.5, mode="gaussian",
             sw_device=device, device="cpu",
         )

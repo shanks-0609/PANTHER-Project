@@ -56,3 +56,19 @@ Optional experiments use --pretrain for masked reconstruction on Task 1 and --in
 Tumor Dice measures overlap from zero to one. Validation and evaluation use the same overlapping windows and restore predictions to the original scan grid. Only class 1 counts. Export writes binary tumor masks. Reports include volume RMSE in mL, 5 mm surface Dice, mean symmetric surface distance and 95th percentile Hausdorff distance. Surface distances use boundary voxel centers with physical spacing. Empty predictions receive zero overlap on tumor cases and have undefined distances. Reports include the count of finite distances.
 
 These are local validation metrics. The [challenge](https://panther.grand-challenge.org/challenge-outcomes/) used hidden test data. Local surface calculations have not been verified against the official evaluator.
+
+## Using more GPU memory and RAM
+
+Sliding-window batch size controls how many MRI patches are processed together during validation. The RAM cache reuses deterministic preprocessing for a fraction of the dataset. Random patch sampling and augmentation still run each epoch.
+
+For the RTX 5060 Laptop GPU and 32 GB system RAM, start a new experiment with two patches per validation pass and cache half the scans if enough RAM is free.
+
+~~~powershell
+python -m v2.train --task 1 --epochs 15 --sw-batch-size 2 --cache-rate 0.5
+~~~
+
+A one-scan CUDA spot check, with another training process running, measured median inference times of 9.05, 7.02, 7.29 and 6.89 seconds for batches of 1, 2, 4 and 8. Peak reserved memory was about 0.60, 1.00, 2.10 and 4.05 GiB respectively in the benchmark process. Batch 2 used substantially less memory than batch 8 for similar timing. In this test, batching produced about 0.998 Dice agreement with the batch-1 tumor mask. This agreement measures the difference between the predictions. Accuracy is measured separately against the reference masks.
+
+A cache spot check on one real scan reduced repeat patch preparation from 1.35–1.41 seconds to about 0.05 seconds after cache construction. Matching random seeds produced identical patches in the cached and uncached paths. Whole-run gains still need measurement. Half-dataset caching is estimated to use around 6 GiB for the resampled Task 1 arrays, plus normal process overhead.
+
+Evaluate official experiment comparisons with the checkpoint run's validation batch size. Both flags default to the original settings, and a running Python process keeps the settings it started with.

@@ -8,7 +8,7 @@ from time import perf_counter
 from uuid import uuid4
 
 import torch
-from monai.data import DataLoader, Dataset
+from monai.data import CacheDataset, DataLoader, Dataset
 from monai.losses import DiceCELoss
 from monai.utils import set_determinism
 
@@ -49,10 +49,18 @@ def train(args):
         raise ValueError("Empty training split")
     if args.smoke:
         rows = rows[:1]
-    loader = DataLoader(Dataset(rows, transforms(True, args.pretrain)), batch_size=1, shuffle=True)
+    cache_rate = getattr(args, "cache_rate", 0)
+    sw_batch_size = getattr(args, "sw_batch_size", 1)
+
+    def dataset(cases, transform):
+        if cache_rate and not args.smoke:
+            return CacheDataset(cases, transform, cache_rate=cache_rate, num_workers=1)
+        return Dataset(cases, transform)
+
+    loader = DataLoader(dataset(rows, transforms(True, args.pretrain)), batch_size=1, shuffle=True)
     if not args.pretrain and not args.smoke:
         from .evaluate import validate
-        val = DataLoader(Dataset(load_split(args.task, "val"), transforms()), batch_size=1)
+        val = DataLoader(dataset(load_split(args.task, "val"), transforms()), batch_size=1)
 
     model = build_model()
     if args.pretrain:
@@ -110,7 +118,7 @@ def train(args):
         score = -record["loss"]
         if not args.pretrain:
             validation_started = perf_counter()
-            record.update(validate(model, val))
+            record.update(validate(model, val, sw_batch_size))
             score = record["tumor_dice"]
             record["validation_seconds"] = round(perf_counter() - validation_started, 2)
         if device.type == "cuda":
@@ -134,7 +142,12 @@ if __name__ == "__main__":
     parser.add_argument("--pretrain", action="store_true")
     parser.add_argument("--smoke", action="store_true", help="One real patch update without saving")
     parser.add_argument("--init", type=Path)
+    parser.add_argument("--sw-batch-size", type=int, default=1, help="MRI patches per validation pass")
+    parser.add_argument("--cache-rate", type=float, default=0,
+                        help="Fraction of preprocessed scans held in RAM, from 0 to 1")
     options = parser.parse_args()
+    if options.sw_batch_size < 1 or not 0 <= options.cache_rate <= 1:
+        parser.error("Use a positive --sw-batch-size and --cache-rate between 0 and 1")
     if options.epochs < 1 or (options.pretrain and (options.task != 1 or options.init)):
         parser.error("Use positive epochs and pretrain only on Task 1 without --init")
     train(options)

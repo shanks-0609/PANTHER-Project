@@ -26,24 +26,24 @@ def restore_mask(classes_xyz, affine_ras, reference):
     return sitk.Resample(mask, reference, sitk.Transform(), sitk.sitkNearestNeighbor, 0)
 
 
-def native_prediction(model, images):
+def native_prediction(model, images, sw_batch_size=1):
     from v2.data import predict
 
     if len(images) != 1:
         raise ValueError("Use one validation scan per batch")
     reference = sitk.ReadImage(str(images.meta["filename_or_obj"][0]))
-    logits = predict(model, images.as_tensor())
+    logits = predict(model, images.as_tensor(), sw_batch_size)
     classes = logits[0].argmax(dim=0).byte().numpy()
     return restore_mask(classes, images.affine[0].cpu().numpy(), reference)
 
 
 @torch.inference_mode()
-def validate(model, val_loader):
+def validate(model, val_loader, sw_batch_size=1):
     """Use the same native-grid predictions as the standalone evaluator."""
     scores = []
     empty = 0
     for batch in val_loader:
-        mask = native_prediction(model, batch["image"])
+        mask = native_prediction(model, batch["image"], sw_batch_size)
         label = sitk.ReadImage(str(batch["label"].meta["filename_or_obj"][0]))
         predicted_tumor = sitk.GetArrayViewFromImage(mask) == 1
         empty += int(not predicted_tumor.any())
@@ -56,7 +56,7 @@ def validate(model, val_loader):
     }
 
 
-def evaluate(checkpoint, export=False):
+def evaluate(checkpoint, export=False, sw_batch_size=1):
     from monai.data import DataLoader, Dataset
     from v2.data import build_model, transforms
 
@@ -80,7 +80,7 @@ def evaluate(checkpoint, export=False):
     for index, (case, batch) in enumerate(zip(cases, loader, strict=True), start=1):
         key = Path(case["label"]).stem
         started = perf_counter()
-        pred = native_prediction(model, batch["image"])
+        pred = native_prediction(model, batch["image"], sw_batch_size)
         prediction_seconds = round(perf_counter() - started, 2)
         label = sitk.ReadImage(case["label"])
         scores = tumor_metrics(sitk.GetArrayViewFromImage(pred),
@@ -90,6 +90,7 @@ def evaluate(checkpoint, export=False):
             sitk.WriteImage(pred == 1, str(out / f"{key}.mha"), True)
         print(f"Evaluated scan {index}/{len(cases)} in {prediction_seconds:.2f}s", flush=True)
     report = dict(task=task, split="val", epoch=state["epoch"], manifest_sha256=digest,
+                  sw_batch_size=sw_batch_size,
                   checkpoint_sha256=model_hash, summary=summarize(rows), cases=rows)
     (out / "results.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     print(out, report["summary"])
@@ -99,5 +100,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--export", action="store_true", help="Write native-grid binary tumor masks")
+    parser.add_argument("--sw-batch-size", type=int, default=1, help="MRI patches per inference pass")
     args = parser.parse_args()
-    evaluate(args.checkpoint, args.export)
+    if args.sw_batch_size < 1:
+        parser.error("--sw-batch-size must be positive")
+    evaluate(args.checkpoint, args.export, args.sw_batch_size)
