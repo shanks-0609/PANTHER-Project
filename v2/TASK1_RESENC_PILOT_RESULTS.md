@@ -1,0 +1,25 @@
+# Residual Encoder nnU-Net pilot
+
+The two full-volume nnU-Net pipelines used 73 training scans and the same 19 held-out fold-0 scans. They trained from scratch for 50 fixed epochs, with full held-out scoring at epoch 50. Both used a 5 GB planning target. The standard planner selected a PlainConvUNet. The ResEnc M planner selected a ResidualEncoderUNet, with a different patch plan. This compares planned pipelines rather than isolating the encoder architecture alone.
+
+| Fold 0 metric | Standard nnU-Net | ResEnc M, 5 GB planning target |
+| --- | ---: | ---: |
+| Mean tumor Dice | 0.42615 | 0.49606 |
+| Median tumor Dice | 0.51413 | 0.57000 |
+| Zero-overlap scans | 3/19 | 0/19 |
+| Empty tumor masks | 0 | 0 |
+| Mean 5 mm Surface Dice | 0.58459 | 0.65130 |
+| Mean HD95 on the same 19 scorable scans (mm) | 51.08 | 39.18 |
+| Mean symmetric surface distance (mm) | 13.17 | 9.84 |
+| Tumor volume RMSE (mL) | 18.84 | 18.99 |
+| Patch (z × y × x voxels) | [40, 160, 192] | [40, 128, 192] |
+| Training batch size | 2 | 2 |
+| Median training time per epoch (s) | 27.01 | 37.90 |
+| Training plus final scoring after setup (min) | 24.20 | 33.25 |
+| Final scoring time (s) | 41.55 | 66.87 |
+| Peak sampled GPU temperature (°C) | 78.50 | 78.88 |
+| Peak sampled device memory (MiB) | 4166 | 5020 |
+
+Mean paired Dice rose by **6.99 percentage points**. Dice improved on 11 scans and decreased on 8. The candidate recovered 3 previous misses and introduced 0 new misses. Cutoff-based model selection was not used. The final checkpoint, plans and dataset metadata passed backup hash verification.
+
+These results support testing the same residual-encoder recipe on another frozen fold. The model used more training time and GPU memory, and this one-fold result does not establish an improvement across the 92 scans. The larger volume RMSE and cases where individual Dice regressed remain relevant. Retain the existing default pending replication.
