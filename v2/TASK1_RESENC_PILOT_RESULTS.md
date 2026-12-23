@@ -101,3 +101,31 @@ The two full-volume nnU-Net pipelines used 74 training scans and the same 18 hel
 Mean paired Dice changed by **-2.37 percentage points**. Dice improved on 8 scans and decreased on 8. The candidate recovered 1 previous misses and introduced 0 new misses. Cutoff-based model selection was not used. The final checkpoint, plans and dataset metadata passed backup hash verification.
 
 This is one fixed fold in the internal comparison. Consider Dice, missed scans, boundary distances and runtime together before adopting a configuration.
+
+## Fold 4 paired comparison
+
+The two full-volume nnU-Net pipelines used 74 training scans and the same 18 held-out scans on fold 4. They trained from scratch for 50 fixed epochs, with full held-out scoring at epoch 50. Both used a 5 GB planning target. The standard planner selected a PlainConvUNet. The ResEnc M planner selected a ResidualEncoderUNet, with a different patch plan. This compares planned pipelines rather than isolating the encoder architecture alone.
+
+| Fold 4 metric | Standard nnU-Net | ResEnc M, 5 GB planning target |
+| --- | ---: | ---: |
+| Mean tumor Dice | 0.48093 | 0.49843 |
+| Median tumor Dice | 0.57137 | 0.61546 |
+| Zero-overlap scans | 3/18 | 3/18 |
+| Empty tumor masks | 0 | 2 |
+| Mean 5 mm Surface Dice | 0.58853 | 0.60888 |
+| Mean HD95 on the same 16 scorable scans (mm) | 47.59 | 42.54 |
+| Mean symmetric surface distance (mm) | 15.34 | 10.69 |
+| Tumor volume RMSE (mL) | 12.98 | 11.82 |
+| Patch (z × y × x voxels) | [40, 160, 192] | [40, 128, 192] |
+| Training batch size | 2 | 2 |
+| Median training time per epoch (s) | 27.06 | 35.67 |
+| Training plus final scoring after setup (min) | 23.73 | 32.03 |
+| Final scoring time (s) | 41.52 | 66.66 |
+| Peak sampled GPU temperature (°C) | 79.28 | 79.97 |
+| Peak sampled device memory (MiB) | 4166 | 5020 |
+
+Mean paired Dice changed by **+1.75 percentage points**. Dice improved on 8 scans and decreased on 7. The candidate recovered 0 previous misses and introduced 0 new misses. Cutoff-based model selection was not used. The final checkpoint, plans and dataset metadata passed backup hash verification.
+
+This is one fixed fold in the internal comparison. Consider Dice, missed scans, boundary distances and runtime together before adopting a configuration.
+
+See the [pooled comparison](TASK1_RESENC_POOLED_RESULTS.md).
