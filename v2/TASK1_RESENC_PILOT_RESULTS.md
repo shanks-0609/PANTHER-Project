@@ -23,3 +23,29 @@ The two full-volume nnU-Net pipelines used 73 training scans and the same 19 hel
 Mean paired Dice rose by **6.99 percentage points**. Dice improved on 11 scans and decreased on 8. The candidate recovered 3 previous misses and introduced 0 new misses. Cutoff-based model selection was not used. The final checkpoint, plans and dataset metadata passed backup hash verification.
 
 These results support testing the same residual-encoder recipe on another frozen fold. The model used more training time and GPU memory, and this one-fold result does not establish an improvement across the 92 scans. The larger volume RMSE and cases where individual Dice regressed remain relevant. Retain the existing default pending replication.
+
+## Fold 1 paired comparison
+
+The two full-volume nnU-Net pipelines used 73 training scans and the same 19 held-out scans on fold 1. They trained from scratch for 50 fixed epochs, with full held-out scoring at epoch 50. Both used a 5 GB planning target. The standard planner selected a PlainConvUNet. The ResEnc M planner selected a ResidualEncoderUNet, with a different patch plan. This compares planned pipelines rather than isolating the encoder architecture alone.
+
+| Fold 1 metric | Standard nnU-Net | ResEnc M, 5 GB planning target |
+| --- | ---: | ---: |
+| Mean tumor Dice | 0.43361 | 0.44012 |
+| Median tumor Dice | 0.43983 | 0.53272 |
+| Zero-overlap scans | 3/19 | 1/19 |
+| Empty tumor masks | 1 | 0 |
+| Mean 5 mm Surface Dice | 0.55011 | 0.55557 |
+| Mean HD95 on the same 18 scorable scans (mm) | 31.43 | 56.24 |
+| Mean symmetric surface distance (mm) | 10.45 | 25.58 |
+| Tumor volume RMSE (mL) | 52.45 | 52.48 |
+| Patch (z × y × x voxels) | [40, 160, 192] | [40, 128, 192] |
+| Training batch size | 2 | 2 |
+| Median training time per epoch (s) | 26.55 | 35.04 |
+| Training plus final scoring after setup (min) | 23.25 | 30.95 |
+| Final scoring time (s) | 40.43 | 61.43 |
+| Peak sampled GPU temperature (°C) | 78.62 | 78.69 |
+| Peak sampled device memory (MiB) | 4166 | 5020 |
+
+Mean paired Dice changed by **+0.65 percentage points**. Dice improved on 7 scans and decreased on 11. The candidate recovered 2 previous misses and introduced 0 new misses. Cutoff-based model selection was not used. The final checkpoint, plans and dataset metadata passed backup hash verification.
+
+This is one fixed fold in the internal comparison. Consider Dice, missed scans, boundary distances and runtime together before adopting a configuration.
