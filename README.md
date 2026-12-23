@@ -2,20 +2,31 @@
 
 The project asks how closely a model can trace a pancreatic tumor on a 3D MRI. A useful first check is whether it can distinguish the tumor from the surrounding pancreas.
 
-**Use [v2](v2/) for new experiments.** The original implementation merged both structures. Its foreground scores cannot establish tumor accuracy. The original project and demo are historical artifacts. The corrected Task 1 benchmark uses a fixed 73/19 development split with tumor-only scoring on the original MRI grid.
+Use the v2 pipeline for tumor-only segmentation. The original project and demo are historical artifacts from an implementation that combined tumor and pancreas labels.
 
-## Current evidence
+## Task 1 results
 
-| Result on the 19-scan development split | Mean tumor Dice | Zero-overlap scans |
-| --- | ---: | ---: |
-| [Attention U-Net after 25 epochs](v2/PATCH_SIZE_RESULTS.md) | 0.19834 | 4/19 |
-| [nnU-Net after 25 epochs](v2/NNUNET_25_EPOCH_RESULTS.md) | 0.39761 | 4/19 |
-| [Continued nnU-Net, best at epoch 52](v2/NNUNET_CONTINUATION_RESULTS.md) | **0.47302** | **2/19** |
-| [Same epoch-52 checkpoint with mirroring](v2/NNUNET_MIRRORING_RESULTS.md) | 0.46527 | 3/19 |
+Mean tumor Dice is the average overlap on 92 held-out scans across five internal folds. HD95 is a boundary distance in millimeters. Lower is better.
 
-The best verified configuration uses the epoch-52 checkpoint and standard inference. The [tumor-centered sampling trial](v2/NNUNET_TUMOR_SAMPLING.md) tests a training change motivated by its two missed tumors.
+| Method | Mean tumor Dice | Zero-overlap scans | Mean HD95 |
+| --- | ---: | ---: | ---: |
+| Crop inference with full-volume fallback | 0.48851 | 8/92 | 25.55 mm |
+| Add all ResEnc tumor voxels | 0.49749 | 4/92 | 54.26 mm |
+| Add ResEnc tumor voxels at ≥0.80 confidence within 20 mm of the predicted pancreas | 0.51504 | 4/92 | 34.40 mm |
 
-The 19 scans are a development set because they guided checkpoint selection, early stopping and experiment choice. These scores cannot be ranked against the hidden challenge test. See the [evaluation plan](v2/EVALUATION_PLAN.md).
+The gated rule added zero new misses and reproduced these results in a full GPU replay. The fallback remains the demo default because it had the lowest mean boundary error. See the [replay and validation protocol](v2/TASK1_EXTERNAL_VALIDATION.md) and [model improvement pipeline](v2/TASK1_IMPROVEMENT.md). These are internal research results. Independent validation is pending.
+
+## Export a research demo mask
+
+Use Python with CUDA PyTorch and nnU-Net v2.9.1, and the local epoch-50 model triplet. For the scan to be a held-out example, choose its corresponding fold.
+
+```powershell
+python -m v2.predict_task1 path/to/arterial-mri.mha v2/local/demo-mask.mha --fold 0
+python -m v2.predict_task1 path/to/arterial-mri.mha v2/local/demo-gated-mask.mha --fold 0 --arm gated
+```
+
+The command writes a binary tumor mask on the input MRI grid. Use `--runs FULL CROP RESENC` to supply experiment directories containing their epoch-50 best.json files instead of local fold logs. The model checkpoints and MRIs are kept locally. Research use only.
+
 
 ## What counts as progress
 

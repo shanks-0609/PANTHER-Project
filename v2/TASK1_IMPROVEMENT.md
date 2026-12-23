@@ -1,0 +1,27 @@
+# Task 1 improvement pipeline
+
+| Stage | Status | Comparison |
+| --- | --- | --- |
+| Freeze the reference | Complete | Existing five-fold gated pipeline, mean tumor Dice 0.51504 on 92 internal scans. |
+| Fold 0, epochs 51–100 | Running | About 28 minutes at the observed pace. Standard sampling and restart LR 0.001. Score epoch 100. |
+| Epoch-100 comparison | Queued | Score the frozen gate on the 19 paired scans, then smoke-test the demo export. |
+| Fold 0, epochs 101–150 | Queued | About 28 minutes. Resume epoch 100 at LR 0.0005 and score epoch 150. |
+| Expand to folds 1–4 | Conditional | Advance if fold 0 improves mean gated Dice by at least 0.02, introduces zero new misses, and does not increase matched mean HD95. Report all pilot outcomes. |
+
+The earlier short small-tumor weighting continuation degraded Dice. This experiment tests a longer standard ResEnc continuation while preserving the current reference. The pilot is a development decision on reused folds. Any five-fold follow-up will report the complete paired cohort and its internal scope.
+
+The project target is near 0.90 mean tumor Dice, with fewer misses and lower matched HD95. The original evaluator combined pancreas and tumor into one foreground class, so a score from that evaluator measures combined overlap. The Task 1 challenge-winning method reported 0.661 internal cross-validation tumor Dice with staged fine-tuning and ensembling. Treat 0.90 as a research goal and report measured progress against 0.51504 on the same folds. If longer training plateaus, investigate transfer initialization with verified provenance and keep each validation fold out of MRI pretraining. [PANTHER method paper](https://arxiv.org/abs/2508.21775) · [Implementation](https://github.com/MIC-DKFZ/panther)
+
+Fold 0 uses 73 updates per epoch, so 150 epochs amount to about 10,950 updates. The upstream nnU-Net trainer configures 250 updates per epoch and 1,000 epochs. [Upstream trainer](https://github.com/MIC-DKFZ/nnUNet/blob/master/nnunetv2/training/nnUNetTrainer/nnUNetTrainer.py)
+
+The trainer checks GPU temperature between epochs. At 80°C it waits for the GPU to cool to 75°C or lower, and it stops if that takes over five minutes. A separate sampler records GPU temperature, memory and utilization every five seconds. The local follow-up checks progress every 30 minutes, and the local runner starts scoring as each training stage finishes.
+
+## Run on a prepared fold
+
+```powershell
+$python = 'v2/local/nnunet-env/Scripts/python.exe'
+& $python -m v2.nnunet_pilot v2/local/nnunet-resenc-fold0 --split-manifest v2/local/task1-folds/fold-0.json --resume <epoch-50-experiment>/best.json --resume-lr 0.001 --epochs 100 --final-only
+& $python -m v2.score_resenc_continuation 0 <epoch-100-experiment> v2/local/resenc-long-fold0.json
+```
+
+The scorer reads the verified epoch-50 replay and checks its exact held-out case set and fallback scores. It keeps the paired comparison local until aggregate results are reviewed.

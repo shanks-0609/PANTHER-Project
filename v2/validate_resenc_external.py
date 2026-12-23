@@ -20,13 +20,13 @@ from v2.score_resenc_reuse import tumor
 ARMS = ("fallback", "union", "gated")
 
 
-def load_predictor(run):
+def load_predictor(run, epoch=50):
     import torch
     from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
 
     report = read(run / "best.json")
-    if report["epoch"] != 50:
-        raise ValueError(f"Expected an epoch-50 checkpoint in {run}")
+    if report["epoch"] != epoch:
+        raise ValueError(f"Expected an epoch-{epoch} checkpoint in {run}")
     checkpoint = Path(report["checkpoint"])
     predictor = nnUNetPredictor(use_mirroring=False, perform_everything_on_device=False,
                                allow_tqdm=False, device=torch.device("cuda"))
