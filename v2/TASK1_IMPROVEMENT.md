@@ -5,8 +5,9 @@
 | Freeze the reference | Complete | Existing five-fold gated pipeline, mean tumor Dice 0.51504 on 92 internal scans. |
 | Fold 0, epochs 51–100 | Complete | Standalone ResEnc scored 0.48239 Dice versus 0.49606 at epoch 50 on the same 19 scans. |
 | Epoch-100 comparison | Complete | Gate scored 0.48747 Dice versus 0.48377, with one new miss. Mean matched HD95 dropped from 36.91 to 30.93 mm. The real MRI demo exported a binary mask on the input grid. |
-| Fold 0, epochs 101–150 | Running | About 28 minutes. Resume epoch 100 at LR 0.0005 and score epoch 150. |
-| Fold 0, optional 20-epoch extension | Conditional | Try epoch 170 only if epoch 150 improves gated Dice over epoch 100 by at least 0.005, adds zero misses, and keeps matched HD95 at or below epoch 100. Stop extending if the next 20 epochs fail the same check. |
+| Fold 0, epochs 101–150 | Complete | Gate scored 0.48399 Dice, with one new miss versus epoch 50 and 31.37 mm HD95. GPU peaked at 78.84°C during the resumed run. |
+| Fold 0, optional 20-epoch extension | Stopped | Epoch 150 lost 0.00348 Dice and increased HD95 by 0.44 mm versus epoch 100. It failed the +0.005 Dice and boundary requirements. |
+| Fold 0, checkpoint ensemble | Running | Average ResEnc logits from epochs 50, 100, and 150 before the same 0.80 / 20 mm gate. Score the same 19 scans. |
 | Expand to folds 1–4 | Conditional | Advance if fold 0 improves mean gated Dice by at least 0.02, introduces zero new misses, and does not increase matched mean HD95. Report all pilot outcomes. |
 
 The earlier short small-tumor weighting continuation degraded Dice. This experiment tests a longer standard ResEnc continuation while preserving the current reference. The pilot is a development decision on reused folds. Any five-fold follow-up will report the complete paired cohort and its internal scope.

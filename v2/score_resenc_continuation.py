@@ -9,7 +9,7 @@ from v2.data_audit import load_split
 from v2.metrics import summarize
 from v2.pool_task1_crop_folds import read
 from v2.predict_task1 import fold_runs
-from v2.validate_resenc_external import evaluate_case, load_predictor, save
+from v2.validate_resenc_external import evaluate_case, file_digest, load_predictor, save
 
 
 def compare(old, results, minimum_gain):
@@ -28,7 +28,7 @@ def compare(old, results, minimum_gain):
                 advance=delta >= minimum_gain and new_misses == 0 and bool(matched) and new_hd95 <= old_hd95)
 
 
-def run(fold, candidate, out, prior):
+def run(fold, candidate, out, prior, ensemble):
     os.environ["nnUNet_compile"] = "false"
     import torch
 
@@ -51,6 +51,17 @@ def run(fold, candidate, out, prior):
     if {row["case"] for row in rows} != baseline.keys():
         raise ValueError("Candidate cohort differs from the verified replay")
     models = [load_predictor(runs[0]), load_predictor(runs[1]), load_predictor(candidate, epoch)]
+    if ensemble:
+        for stage, stage_epoch in ((runs[2], 50), (ensemble, 100)):
+            stage_report = read(stage / "best.json")
+            if stage_report["split"] != report["split"]:
+                raise ValueError("Ensemble checkpoint belongs to a different split")
+            for name in ("plans.json", "dataset.json"):
+                current_folder = Path(report["checkpoint"]).parent.parent
+                stage_folder = Path(stage_report["checkpoint"]).parent.parent
+                if file_digest(current_folder / name) != file_digest(stage_folder / name):
+                    raise ValueError(f"Ensemble model {name} differs")
+            models[2].list_of_parameters.extend(load_predictor(stage, stage_epoch).list_of_parameters)
     results = {}
     for row in rows:
         case = row["case"]
@@ -62,7 +73,9 @@ def run(fold, candidate, out, prior):
 
     old = {case: arms["gated"] for case, arms in baseline.items()}
     summary = dict(fold=fold, epoch=epoch, **compare(old, results, .02))
-    if prior is None and epoch == 150:
+    if ensemble:
+        summary["ensemble_epochs"] = [50, 100, 150]
+    if prior is None and epoch == 150 and not ensemble:
         default_prior = local / f"resenc-long-fold{fold}.json"
         if default_prior.is_file():
             prior = default_prior
@@ -80,5 +93,8 @@ if __name__ == "__main__":
     parser.add_argument("candidate", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--prior", type=Path, help="Previous stage's local comparison JSON.")
+    parser.add_argument("--ensemble-epoch100", type=Path, help="Average the 50, 100 and 150 logits.")
     args = parser.parse_args()
-    run(args.fold, args.candidate, args.out, args.prior)
+    if args.ensemble_epoch100 and (args.prior or read(args.candidate / "best.json")["epoch"] != 150):
+        parser.error("The ensemble requires the epoch-150 candidate and no prior comparison")
+    run(args.fold, args.candidate, args.out, args.prior, args.ensemble_epoch100)
