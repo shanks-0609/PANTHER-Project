@@ -79,7 +79,7 @@ def read_fold(local, backups, fold, crop):
             max(int(row["vram_mib"]) for row in gpu))
 
 
-def pool(local, backups, out):
+def load_pairs(local, backups):
     before, after = {}, {}
     stats = []
     for fold in range(5):
@@ -100,6 +100,11 @@ def pool(local, backups, out):
                              "backup-path.txt").read_text().strip())
     if digest(incumbent_checkpoint) != digest(incumbent_backup / incumbent_checkpoint.name):
         raise ValueError("Development checkpoint backup mismatch")
+    return before, after, stats, incumbent
+
+
+def pool(local, backups, out):
+    before, after, stats, incumbent = load_pairs(local, backups)
 
     a, b = summarize(list(before.values())), summarize(list(after.values()))
     miss_a = {case for case, row in before.items() if row["dice"] == 0}
