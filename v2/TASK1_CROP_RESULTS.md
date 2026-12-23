@@ -79,3 +79,24 @@ Both pipelines trained for 50 fixed epochs on the same training scans and evalua
 | Volume RMSE (mL) | 11.99 | 8.10 |
 
 The candidate recovered 2 original misses and introduced 3 new misses. Dice improved on 10 scans and decreased on 7. The mean paired change was +1.22 percentage points. Peak sampled GPU temperature was 79.72°C and peak device memory was 3310 MiB for the crop run. The reported crop run time and final scoring time exclude the standard model inference needed to define the boxes. This is a pipeline comparison on one development fold, and plan differences and training-versus-inference crop sources are part of the tested configuration.
+
+## Fold 4 paired comparison
+
+Both pipelines trained for 50 fixed epochs on the same training scans and evaluated the same 18 held-out scans once. Crop geometry was checked against training pancreas references and the standard model's held-out pancreas predictions. Candidate output masks were verified on the original MRI grids. The candidate checkpoint, plans and metadata were copied and hash-verified.
+
+| Metric | Full-volume training | Crop training |
+| --- | ---: | ---: |
+| Mean tumor Dice | 0.48093 | 0.46736 |
+| Median tumor Dice | 0.57137 | 0.56355 |
+| Zero-overlap scans | 3/18 | 3/18 |
+| Empty masks | 0 | 1 |
+| Mean 5 mm Surface Dice | 0.58853 | 0.59352 |
+| Mean HD95 (mm) | 46.51 | 24.83 |
+| Scans with finite distances | 18/18 | 17/18 |
+| Mean HD95 on the same 17 finite-distance scans (mm) | 47.04 | 24.83 |
+| Training plus final scoring after setup (min) | 23.73 | 18.91 |
+| Volume RMSE (mL) | 12.98 | 12.10 |
+
+The candidate recovered 0 original misses and introduced no new misses. Dice improved on 7 scans and decreased on 8. The mean paired change was -1.36 percentage points. Peak sampled GPU temperature was 77.69°C and peak device memory was 3310 MiB for the crop run. The reported crop run time and final scoring time exclude the standard model inference needed to define the boxes. This is a pipeline comparison on one development fold, and plan differences and training-versus-inference crop sources are part of the tested configuration.
+
+See the [pooled 92-scan comparison](TASK1_CROP_POOLED_RESULTS.md) for the paired result across all five folds.
