@@ -9,7 +9,7 @@
 | Fold 0, optional 20-epoch extension | Stopped | Epoch 150 lost 0.00348 Dice and increased HD95 by 0.44 mm versus epoch 100. It failed the +0.005 Dice and boundary requirements. |
 | Fold 0, checkpoint ensemble | Complete | The equal-weight epoch-50/100/150 logit ensemble scored 0.48661 Dice (+0.00284), with one new miss versus epoch 50 and 30.82 mm matched HD95. |
 | Expand to folds 1–4 | Conditional | Advance if fold 0 improves mean gated Dice by at least 0.02, introduces zero new misses, and does not increase matched mean HD95. Report all pilot outcomes. |
-| Transfer initialization | Downloading | Evaluate the released pre-MRI PancCTMultiTalentV2 checkpoint for provenance, ResEnc-L compatibility, and GPU memory before fitting on the existing training split. |
+| Transfer initialization | Queued | Fit the official pre-MRI PancCTMultiTalentV2 initialization and a scratch control for 25 epochs each once the downloaded checkpoint passes integrity checks. Evaluate standalone and with the frozen gate. |
 
 The earlier short small-tumor weighting continuation degraded Dice. This experiment tests a longer standard ResEnc continuation while preserving the current reference. The pilot is a development decision on reused folds. Any five-fold follow-up will report the complete paired cohort and its internal scope.
 
