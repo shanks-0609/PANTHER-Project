@@ -12,7 +12,7 @@ from v2.pool_task1_crop_folds import digest, read, read_fold
 from v2.score_additive_tumor_rescue import experiment
 
 
-def run():
+def load_resenc_pairs():
     local = Path("v2/local")
     backups = Path("../Panther-backup-20261222-190947")
     full, resenc, folds = {}, {}, []
@@ -57,6 +57,11 @@ def run():
     audited = {Path(row["label"]).stem for split in ("train", "val") for row in load_split(1, split)}
     if len(full) != 92 or full.keys() != resenc.keys() or full.keys() != audited:
         raise ValueError("Expected 92 audited paired scans")
+    return full, resenc, folds
+
+
+def run():
+    full, resenc, folds = load_resenc_pairs()
     a, b = (summarize(list(rows.values())) for rows in (full, resenc))
     missed_a, missed_b = ({key for key, row in rows.items() if row["dice"] == 0} for rows in (full, resenc))
     finite = [key for key in full if full[key]["hd95_mm"] is not None and resenc[key]["hd95_mm"] is not None]
