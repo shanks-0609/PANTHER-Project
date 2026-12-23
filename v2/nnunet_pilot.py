@@ -47,7 +47,7 @@ def cool_if_needed():
     return perf_counter() - started
 
 
-def score_holdout(predictor, cases, out):
+def score_holdout(predictor, cases, out, crop_offsets=None):
     inputs = [[case["image"]] for case in cases]
     predictor.predict_from_files_sequential(inputs, str(out))
     rows = []
@@ -55,6 +55,16 @@ def score_holdout(predictor, cases, out):
         case_id = Path(case["label"]).stem
         prediction = sitk.ReadImage(str(out / f"{case_id}.mha"))
         reference = sitk.ReadImage(case["label"])
+        if crop_offsets and case_id in crop_offsets:
+            offset = crop_offsets[case_id]
+            crop_grid = sitk.RegionOfInterest(reference, prediction.GetSize(), offset)
+            if not prediction.IsSameImageGeometryAs(crop_grid):
+                raise ValueError(f"Crop geometry mismatch for {case_id}")
+            full_grid = sitk.Image(reference.GetSize(), prediction.GetPixelID())
+            full_grid.CopyInformation(reference)
+            prediction = sitk.Paste(full_grid, prediction, prediction.GetSize(),
+                                    destinationIndex=offset)
+            sitk.WriteImage(prediction, str(out / f"{case_id}.mha"), True)
         if not prediction.IsSameImageGeometryAs(reference):
             raise ValueError(f"Native export geometry mismatch for {case_id}")
         values = sitk.GetArrayViewFromImage(prediction)
@@ -94,6 +104,7 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
     held_out = load_split(1, "val", manifest=manifest)
     if len(held_out) != split["held_out_count"]:
         raise ValueError("Held-out case count changed after preparation")
+    crop_offsets = read_json(manifest).get("crop_offsets")
     trainer = get_trainer_from_args(DATASET, "3d_fullres", "all",
                                     plans_identifier="Panther5GB", device=torch.device("cuda"))
     trainer.num_epochs = epochs
@@ -201,7 +212,7 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         with TemporaryDirectory(prefix="held-out-", dir=experiment) as scratch:
             temporary = Path(scratch)
             started = perf_counter()
-            rows = score_holdout(predictor, held_out, temporary)
+            rows = score_holdout(predictor, held_out, temporary, crop_offsets)
             record = dict(epoch=epoch, train_seconds=training_seconds,
                           validation_seconds=perf_counter() - started,
                           cooling_seconds=cooling_seconds, summary=summarize(rows),

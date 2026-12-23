@@ -28,3 +28,11 @@ Run `python -m v2.freeze_task1_folds` after auditing the dataset. The five local
 For each fold, call `python -m v2.nnunet_dataset <workspace> --split-manifest <fold-manifest>`, run the planner on that workspace's training data only, and run `python -m v2.nnunet_pilot <workspace> --split-manifest <fold-manifest> --epochs 50 --final-only`. The same case-proxy grouping and all prediction rules apply to every fold. Pool case-level predictions only after all five folds complete and report both pooled and per-fold metrics.
 
 The previous model design and budget were informed by this dataset. Treat the resulting estimates as internal cross-validation. A test cohort independent of that development remains necessary for an external performance claim.
+
+## Crop-trained second stage
+
+A retrospective audit found that a predicted-pancreas box with 20 mm margin contained at least 95% of the tumor in 87 of 92 out-of-fold scans. Applying a full-volume checkpoint to crops reduced accuracy. The next experiment trains a separate nnU-Net directly on crops and evaluates it against the existing fold-0 full-volume model for the same fixed 50 epochs.
+
+Use `python -m v2.nnunet_crop_fold <workspace> <fold-manifest> <standard-fold-experiment>` to prepare the data. Training crops come from the training reference pancreas. Held-out crops come from the frozen fold-0 model's predicted pancreas, with full-volume fallback when that mask is absent. Only cropped training scans enter planning. Use the standard 3D full-resolution planner with a 5 GB target, then run `python -m v2.nnunet_pilot <workspace> --split-manifest <workspace>/crop_split.json --epochs 50 --final-only`. Predictions are placed back on their original MRI grids before scoring so any clipped reference tumor still counts as missed.
+
+This is a paired pipeline comparison on one development fold. Cropping can change both model plans and appearance. Compare additional frozen folds only if the initial result gives a reason to pursue the approach.
