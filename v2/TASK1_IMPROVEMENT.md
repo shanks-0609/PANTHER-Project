@@ -8,11 +8,12 @@
 | Fold 0, epochs 101–150 | Complete | Gate scored 0.48399 Dice, with one new miss versus epoch 50 and 31.37 mm HD95. GPU peaked at 78.84°C during the resumed run. |
 | Fold 0, optional 20-epoch extension | Stopped | Epoch 150 lost 0.00348 Dice and increased HD95 by 0.44 mm versus epoch 100. It failed the +0.005 Dice and boundary requirements. |
 | Fold 0, checkpoint ensemble | Complete | The equal-weight epoch-50/100/150 logit ensemble scored 0.48661 Dice (+0.00284), with one new miss versus epoch 50 and 30.82 mm matched HD95. |
-| Expand to folds 1–4 | Conditional | Advance if fold 0 improves mean gated Dice by at least 0.02, introduces zero new misses, and does not increase matched mean HD95. Report all pilot outcomes. |
+| Expand to folds 1–4 | Closed for this pilot | No candidate improved mean gated Dice by at least 0.02 on fold 0 with zero new misses and no increase in matched HD95. |
 | Transfer initialization | Complete | On fold 0, epoch-25 transfer scored 0.52530 Dice standalone and 0.50290 through the gate. Matched scratch scored 0.00000 standalone and 0.46919 through the gate. |
 | Additive transfer at epoch 25 | Complete | Preserve the original gated mask and add the new gated voxels. Dice rose from 0.48377 to 0.49033, with zero new misses and HD95 down from 36.91 to 33.02 mm. The Dice gain fell short of the expansion criterion. |
 | Transfer extension to epoch 50 | Complete | Standalone Dice 0.54965. Replacement Dice 0.51104, one new miss, HD95 20.67 mm. Additive Dice 0.49565, zero new misses, HD95 31.18 mm. |
-| Transfer extension to epoch 70 | Running | Epoch-50 additive Dice improved by 0.00533 over epoch 25 with zero new misses and lower matched HD95. Continue for 20 epochs at restart LR 0.00025, then score both rules. |
+| Transfer extension to epoch 70 | Complete | Standalone Dice 0.53087. Replacement Dice 0.50700, one new miss, HD95 20.55 mm. Additive Dice 0.49525, zero new misses, HD95 30.97 mm. |
+| Further transfer epochs | Stopped | Epoch 70 fell short of the 0.005 gain over epoch 50. Keep the frozen five-fold reference. |
 
 The earlier short small-tumor weighting continuation degraded Dice. This experiment tests a longer standard ResEnc continuation while preserving the current reference. The pilot is a development decision on reused folds. Any five-fold follow-up will report the complete paired cohort and its internal scope.
 
@@ -23,6 +24,8 @@ The foundation model was released in September 2024, before the public PANTHER t
 Both 25-epoch arms used the same ResEnc-L architecture, patch, fold, optimizer schedule and update budget. The scratch model predicted no tumor on any of the 19 held-out scans. Transfer reached 0.52530 standalone Dice with one missed scan. The transfer replacement introduced one new miss versus the frozen gate, even with a +0.01913 Dice gain and lower HD95 at 28.09 mm. The additive variant avoided that new miss. GPU temperature peaked at 78.72°C during the matched run. The large short-budget initialization effect supports one further transfer block, while the paired gating results determine whether to expand it across folds.
 
 At epoch 50, neither rule passed the expansion criterion. Replacement gained 0.02728 against the fold-0 frozen reference but retained one new miss. Additive gained 0.01189 without a new miss. Against the epoch-25 additive result, it surpassed the 0.005 continuation threshold and reduced HD95 from 33.02 to 31.18 mm. GPU temperature peaked at 79.03°C during the extension.
+
+Epoch 70 reduced matched HD95 slightly while losing Dice in both replacement and additive scoring. The additive rule lost 0.00040 Dice against epoch 50 on the same 19 scans. GPU temperature peaked at 78.75°C for the epoch-70 run. The best pilot candidate with zero new misses remains epoch-50 additive at 0.49565 Dice and 31.18 mm HD95 versus 0.48377 and 36.91 mm for the fold-0 reference. The verified five-fold result remains 0.51504 Dice and 34.40 mm HD95 across 92 scans. The pilot has not established a better pooled model or reached the 0.90 target.
 
 The project target is near 0.90 mean tumor Dice, with fewer misses and lower matched HD95. The original evaluator combined pancreas and tumor into one foreground class, so a score from that evaluator measures combined overlap. The Task 1 challenge-winning method reported 0.661 internal cross-validation tumor Dice with staged fine-tuning and ensembling. Treat 0.90 as a research goal and report measured progress against 0.51504 on the same folds. If longer training plateaus, investigate transfer initialization with verified provenance and keep each validation fold out of MRI pretraining. [PANTHER method paper](https://arxiv.org/abs/2508.21775) · [Implementation](https://github.com/MIC-DKFZ/panther)
 
