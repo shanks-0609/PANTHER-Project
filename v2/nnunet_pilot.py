@@ -192,6 +192,7 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         "starting_lr": starting_lr,
         "plans_identifier": plans_identifier,
         "pretrained": str(pretrained) if pretrained else None,
+        "resumed_from": str(resume.resolve()) if resume else None,
         "target_dice": target_dice,
         "minimum_epoch_before_early_stop": min_epoch,
         "patience": patience,
