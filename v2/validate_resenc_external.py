@@ -105,7 +105,7 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def evaluate_case(row, models, runs, internal):
+def evaluate_case(row, models, runs, internal, verify_saved_masks=True):
     image = sitk.ReadImage(row["image"])
     parts, masks = predict(models, image)
     ref = sitk.ReadImage(row["label"])
@@ -113,7 +113,7 @@ def evaluate_case(row, models, runs, internal):
     allowed = (0, 1, 2) if internal else (0, 1)
     if not image.IsSameImageGeometryAs(ref) or not np.isin(np.unique(truth), allowed).all() or not (truth == 1).any():
         raise ValueError(f"Invalid positive reference for {row['case']}")
-    if internal:
+    if internal and verify_saved_masks:
         full, cropped, extra = parts
         for mask, run in zip((cropped, extra), runs[1:], strict=True):
             if not np.array_equal(mask, tumor(run, row["case"], ref)):

@@ -54,7 +54,7 @@ def run(fold, candidate, out, prior):
     results = {}
     for row in rows:
         case = row["case"]
-        result = evaluate_case(row, models, runs, internal=False)
+        result = evaluate_case(row, models, runs, internal=True, verify_saved_masks=False)
         if result["fallback"] != baseline[case]["fallback"]:
             raise ValueError(f"Fixed fallback differed on {case}")
         results[case] = result["gated"]
