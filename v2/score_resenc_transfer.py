@@ -25,14 +25,19 @@ def run(candidate, output, additive=False):
     report = read(candidate / "best.json")
     expected = read(runs[2] / "best.json")
     epoch = report["epoch"]
-    protocols = {25: (0, .001), 50: (25, .0005)}
+    protocols = {25: (0, .001), 50: (25, .0005), 70: (50, .00025)}
     if (report["split"] != expected["split"] or epoch not in protocols or not report["final_only"]
             or report["plans_identifier"] != "PantherTransfer5GB"
             or (report["completed_before"], report["starting_lr"]) != protocols[epoch]):
         raise ValueError("Unexpected transfer pilot split or training protocol")
-    initial = read(Path(report["resumed_from"])) if epoch == 50 else report
-    if initial["epoch"] != 25 or initial["split"] != report["split"]:
-        raise ValueError("Transfer continuation came from a different pilot")
+    initial = report
+    while initial["epoch"] != 25:
+        predecessor = read(Path(initial["resumed_from"]))
+        if (predecessor["epoch"] != protocols[initial["epoch"]][0]
+                or predecessor["split"] != report["split"]
+                or predecessor["plans_identifier"] != report["plans_identifier"]):
+            raise ValueError("Transfer continuation came from a different pilot")
+        initial = predecessor
     split = local / "task1-folds/fold-0.json"
     rows = [dict(row, case=Path(row["label"]).stem) for row in load_split(1, "val", manifest=split)]
     if {row["case"] for row in rows} != baseline.keys():
