@@ -7,10 +7,13 @@
 | Epoch-100 comparison | Complete | Gate scored 0.48747 Dice versus 0.48377, with one new miss. Mean matched HD95 dropped from 36.91 to 30.93 mm. The real MRI demo exported a binary mask on the input grid. |
 | Fold 0, epochs 101–150 | Complete | Gate scored 0.48399 Dice, with one new miss versus epoch 50 and 31.37 mm HD95. GPU peaked at 78.84°C during the resumed run. |
 | Fold 0, optional 20-epoch extension | Stopped | Epoch 150 lost 0.00348 Dice and increased HD95 by 0.44 mm versus epoch 100. It failed the +0.005 Dice and boundary requirements. |
-| Fold 0, checkpoint ensemble | Running | Average ResEnc logits from epochs 50, 100, and 150 before the same 0.80 / 20 mm gate. Score the same 19 scans. |
+| Fold 0, checkpoint ensemble | Complete | The equal-weight epoch-50/100/150 logit ensemble scored 0.48661 Dice (+0.00284), with one new miss versus epoch 50 and 30.82 mm matched HD95. |
 | Expand to folds 1–4 | Conditional | Advance if fold 0 improves mean gated Dice by at least 0.02, introduces zero new misses, and does not increase matched mean HD95. Report all pilot outcomes. |
+| Transfer initialization | Downloading | Evaluate the released pre-MRI PancCTMultiTalentV2 checkpoint for provenance, ResEnc-L compatibility, and GPU memory before fitting on the existing training split. |
 
 The earlier short small-tumor weighting continuation degraded Dice. This experiment tests a longer standard ResEnc continuation while preserving the current reference. The pilot is a development decision on reused folds. Any five-fold follow-up will report the complete paired cohort and its internal scope.
+
+Neither continued checkpoint nor the logit ensemble qualified for expansion. Keep the frozen five-fold result as the reference. The published transfer archive includes a 1.53 GB pre-MRI checkpoint separately from Task 1 and Task 2 models. Only the pre-MRI checkpoint is under consideration, with a multimodal foundation initialization and CT lesion specialization. Verify foundation data provenance and plan compatibility before drawing a local holdout conclusion. [Model release](https://zenodo.org/records/17212158)
 
 The project target is near 0.90 mean tumor Dice, with fewer misses and lower matched HD95. The original evaluator combined pancreas and tumor into one foreground class, so a score from that evaluator measures combined overlap. The Task 1 challenge-winning method reported 0.661 internal cross-validation tumor Dice with staged fine-tuning and ensembling. Treat 0.90 as a research goal and report measured progress against 0.51504 on the same folds. If longer training plateaus, investigate transfer initialization with verified provenance and keep each validation fold out of MRI pretraining. [PANTHER method paper](https://arxiv.org/abs/2508.21775) · [Implementation](https://github.com/MIC-DKFZ/panther)
 
