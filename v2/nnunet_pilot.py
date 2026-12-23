@@ -96,7 +96,8 @@ def weight_smaller_tumors(loader, manifest, native_manifest):
 
 def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None,
         tumor_centered=False, max_zero_overlap=None, manifest=MANIFEST, final_only=False,
-        size_manifest=None, resume_lr=None):
+        size_manifest=None, resume_lr=None, plans_identifier="Panther5GB", pretrained=None,
+        initial_lr=None):
     experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
@@ -126,11 +127,17 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         raise ValueError("Held-out case count changed after preparation")
     crop_offsets = read_json(manifest).get("crop_offsets")
     trainer = get_trainer_from_args(DATASET, "3d_fullres", "all",
-                                    plans_identifier="Panther5GB", device=torch.device("cuda"))
+                                    plans_identifier=plans_identifier, device=torch.device("cuda"))
     trainer.num_epochs = epochs
     trainer.num_iterations_per_epoch = split["training_count"]
     trainer.num_val_iterations_per_epoch = 1
+    if initial_lr is not None:
+        trainer.initial_lr = initial_lr
     trainer.on_train_start()
+    if pretrained:
+        from nnunetv2.run.load_pretrained_weights import load_pretrained_weights
+
+        load_pretrained_weights(trainer.network, str(pretrained))
     size_cutoff = None
     if size_manifest:
         size_cutoff = weight_smaller_tumors(trainer.dataloader_train.data_loader, manifest, size_manifest)
@@ -183,6 +190,8 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         "split": split,
         "completed_before": completed_before,
         "starting_lr": starting_lr,
+        "plans_identifier": plans_identifier,
+        "pretrained": str(pretrained) if pretrained else None,
         "target_dice": target_dice,
         "minimum_epoch_before_early_stop": min_epoch,
         "patience": patience,
@@ -297,6 +306,9 @@ if __name__ == "__main__":
     parser.add_argument("--small-tumor-size-manifest", type=Path,
                         help="Double the sampling weight of cases at or below the native training tumor-volume median")
     parser.add_argument("--resume-lr", type=float, help="Starting learning rate for a continuation")
+    parser.add_argument("--plans-identifier", default="Panther5GB")
+    parser.add_argument("--pretrained", type=Path, help="Initialize matching non-head tensors from a checkpoint")
+    parser.add_argument("--initial-lr", type=float, help="Starting learning rate for a fresh optimizer")
     parser.add_argument("--final-only", action="store_true",
                         help="Evaluate the held-out scans once, at the fixed final epoch")
     args = parser.parse_args()
@@ -314,6 +326,11 @@ if __name__ == "__main__":
         parser.error("--final-only is for fixed-duration runs without holdout-based selection")
     if args.resume_lr is not None and (not args.resume or not np.isfinite(args.resume_lr) or args.resume_lr <= 0):
         parser.error("--resume-lr requires --resume and a finite positive learning rate")
+    if args.pretrained and (args.resume or not args.pretrained.is_file()):
+        parser.error("--pretrained requires an existing checkpoint and a fresh optimizer")
+    if args.initial_lr is not None and (args.resume or not np.isfinite(args.initial_lr) or args.initial_lr <= 0):
+        parser.error("--initial-lr requires a fresh optimizer and a finite positive learning rate")
     run(args.workspace.resolve(), args.epochs, args.resume, args.target_dice,
         args.min_epoch, args.patience, args.tumor_centered, args.max_zero_overlap,
-        args.split_manifest.resolve(), args.final_only, args.small_tumor_size_manifest, args.resume_lr)
+        args.split_manifest.resolve(), args.final_only, args.small_tumor_size_manifest, args.resume_lr,
+        args.plans_identifier, args.pretrained, args.initial_lr)
