@@ -6,6 +6,7 @@
 | Fold 0, epochs 51–100 | Running | About 28 minutes at the observed pace. Standard sampling and restart LR 0.001. Score epoch 100. |
 | Epoch-100 comparison | Queued | Score the frozen gate on the 19 paired scans, then smoke-test the demo export. |
 | Fold 0, epochs 101–150 | Queued | About 28 minutes. Resume epoch 100 at LR 0.0005 and score epoch 150. |
+| Fold 0, optional 20-epoch extension | Conditional | Try epoch 170 only if epoch 150 improves gated Dice over epoch 100 by at least 0.005, adds zero misses, and keeps matched HD95 at or below epoch 100. Stop extending if the next 20 epochs fail the same check. |
 | Expand to folds 1–4 | Conditional | Advance if fold 0 improves mean gated Dice by at least 0.02, introduces zero new misses, and does not increase matched mean HD95. Report all pilot outcomes. |
 
 The earlier short small-tumor weighting continuation degraded Dice. This experiment tests a longer standard ResEnc continuation while preserving the current reference. The pilot is a development decision on reused folds. Any five-fold follow-up will report the complete paired cohort and its internal scope.
@@ -14,7 +15,7 @@ The project target is near 0.90 mean tumor Dice, with fewer misses and lower mat
 
 Fold 0 uses 73 updates per epoch, so 150 epochs amount to about 10,950 updates. The upstream nnU-Net trainer configures 250 updates per epoch and 1,000 epochs. [Upstream trainer](https://github.com/MIC-DKFZ/nnUNet/blob/master/nnunetv2/training/nnUNetTrainer/nnUNetTrainer.py)
 
-The trainer checks GPU temperature between epochs. At 80°C it waits for the GPU to cool to 75°C or lower, and it stops if that takes over five minutes. A separate sampler records GPU temperature, memory and utilization every five seconds. The local follow-up checks progress every 30 minutes, and the local runner starts scoring as each training stage finishes.
+The trainer checks GPU temperature between epochs. At 80°C it waits for the GPU to cool to 75°C or lower, and it stops if that takes over five minutes. A separate sampler records GPU temperature, memory and utilization every five seconds. The local runner starts scoring when each training stage finishes. Agent checks are scheduled around each stage's estimated completion. If a run is still active, estimate its remaining time from completed epochs and schedule one follow-up near that time. During quiet monitoring, inspect only the PID, latest epoch, errors, and score summary.
 
 ## Run on a prepared fold
 
