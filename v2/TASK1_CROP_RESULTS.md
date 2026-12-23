@@ -41,3 +41,22 @@ Both pipelines trained for 50 fixed epochs on the same training scans and evalua
 The candidate recovered 3 original misses and introduced no new misses. Dice improved on 10 scans and decreased on 9. The mean paired change was +5.89 percentage points. Peak sampled GPU temperature was 79.62°C and peak device memory was 3310 MiB for the crop run. The reported crop run time and final scoring time exclude the standard model inference needed to define the boxes. This is a pipeline comparison on one development fold, and plan differences and training-versus-inference crop sources are part of the tested configuration.
 
 The mean Dice and missed-tumor improvements repeated on fold 1. Fold 0 still had one new miss and both folds had slightly higher volume RMSE. Continue the frozen comparison, with no changes to the protocol.
+
+## Fold 2 paired comparison
+
+Both pipelines trained for 50 fixed epochs on the same training scans and evaluated the same 18 held-out scans once. Crop geometry was checked against training pancreas references and the standard model's held-out pancreas predictions. Candidate output masks were verified on the original MRI grids. The candidate checkpoint, plans and metadata were copied and hash-verified.
+
+| Metric | Full-volume training | Crop training |
+| --- | ---: | ---: |
+| Mean tumor Dice | 0.58809 | 0.60249 |
+| Median tumor Dice | 0.66728 | 0.74317 |
+| Zero-overlap scans | 0/18 | 1/18 |
+| Empty masks | 0 | 0 |
+| Mean 5 mm Surface Dice | 0.73348 | 0.76953 |
+| Mean HD95 (mm) | 54.04 | 15.39 |
+| Scans with finite distances | 18/18 | 18/18 |
+| Mean HD95 on the same 18 finite-distance scans (mm) | 54.04 | 15.39 |
+| Training plus final scoring after setup (min) | 23.59 | 18.35 |
+| Volume RMSE (mL) | 22.43 | 22.79 |
+
+The candidate recovered 0 original misses and introduced one new miss. Dice improved on 13 scans and decreased on 5. The mean paired change was +1.44 percentage points. Peak sampled GPU temperature was 78.88°C and peak device memory was 3310 MiB for the crop run. The reported crop run time and final scoring time exclude the standard model inference needed to define the boxes. This is a pipeline comparison on one development fold, and plan differences and training-versus-inference crop sources are part of the tested configuration.
