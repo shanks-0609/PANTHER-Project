@@ -75,8 +75,28 @@ def score_holdout(predictor, cases, out, crop_offsets=None):
     return rows
 
 
+def weight_smaller_tumors(loader, manifest, native_manifest):
+    crop_config = read_json(manifest)
+    if crop_config.get("source_fold_sha256") != hashlib.sha256(native_manifest.read_bytes()).hexdigest():
+        raise ValueError("Native size measurements must use the crop's source training fold")
+    volumes = {}
+    for row in load_split(1, "train", manifest=native_manifest):
+        mask = sitk.ReadImage(row["label"])
+        voxels = np.count_nonzero(sitk.GetArrayViewFromImage(mask) == 1)
+        volumes[Path(row["label"]).stem] = voxels * float(np.prod(mask.GetSpacing())) / 1000
+    if set(volumes) != set(loader.indices) or any(v <= 0 for v in volumes.values()):
+        raise ValueError("Training tumor size table does not match the sampling pool")
+    cutoff = float(np.median(list(volumes.values())))
+    weights = np.array([2.0 if volumes[key] <= cutoff else 1.0 for key in loader.indices])
+    loader.sampling_probabilities = weights / weights.sum()
+    print(f"Small-tumor sampling: training-only median {cutoff:.2f} mL, "
+          f"{np.count_nonzero(weights == 2):d}/{len(weights):d} cases at double weight.", flush=True)
+    return cutoff
+
+
 def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None,
-        tumor_centered=False, max_zero_overlap=None, manifest=MANIFEST, final_only=False):
+        tumor_centered=False, max_zero_overlap=None, manifest=MANIFEST, final_only=False,
+        size_manifest=None, resume_lr=None):
     experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
@@ -111,6 +131,9 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
     trainer.num_iterations_per_epoch = split["training_count"]
     trainer.num_val_iterations_per_epoch = 1
     trainer.on_train_start()
+    size_cutoff = None
+    if size_manifest:
+        size_cutoff = weight_smaller_tumors(trainer.dataloader_train.data_loader, manifest, size_manifest)
     if tumor_centered:
         # This pilot uses a single-threaded augmenter, so its training loader is local.
         # Keep random patches unchanged. Only foreground-forced crops select tumor.
@@ -139,6 +162,8 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         trainer.load_checkpoint(checkpoint)
         del checkpoint
         starting_lr = trainer.optimizer.param_groups[0]["lr"]
+        if resume_lr is not None:
+            starting_lr = resume_lr
 
         class ContinuationSchedule(PolyLRScheduler):
             def step(self, current_step=None):
@@ -164,14 +189,15 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         "tumor_centered_foreground": tumor_centered,
         "max_zero_overlap_for_selection": max_zero_overlap,
         "final_only": final_only,
+        "small_tumor_median_ml": size_cutoff,
     }
     write_json(experiment / "config.json", config)
 
     predictor = nnUNetPredictor(use_mirroring=False, perform_everything_on_device=False,
                                allow_tqdm=False, device=torch.device("cuda"))
-    best_dice = previous["summary"]["dice"] if previous else -1.
+    best_dice = previous["summary"]["dice"] if previous and not final_only else -1.
     best_epoch = completed_before
-    if previous:
+    if previous and not final_only:
         write_json(experiment / "best.json", previous)
     run_started = perf_counter()
     stop_reason = "epoch cap"
@@ -268,6 +294,9 @@ if __name__ == "__main__":
     parser.add_argument("--max-zero-overlap", type=int,
                         help="Require this many or fewer zero-overlap scans when promoting a checkpoint")
     parser.add_argument("--split-manifest", type=Path, default=MANIFEST)
+    parser.add_argument("--small-tumor-size-manifest", type=Path,
+                        help="Double the sampling weight of cases at or below the native training tumor-volume median")
+    parser.add_argument("--resume-lr", type=float, help="Starting learning rate for a continuation")
     parser.add_argument("--final-only", action="store_true",
                         help="Evaluate the held-out scans once, at the fixed final epoch")
     args = parser.parse_args()
@@ -281,8 +310,10 @@ if __name__ == "__main__":
         parser.error("--target-dice must be in (0, 1]")
     if args.max_zero_overlap is not None and args.max_zero_overlap < 0:
         parser.error("--max-zero-overlap must be nonnegative")
-    if args.final_only and any((args.resume, args.target_dice, args.patience, args.max_zero_overlap is not None)):
+    if args.final_only and any((args.target_dice, args.patience, args.max_zero_overlap is not None)):
         parser.error("--final-only is for fixed-duration runs without holdout-based selection")
+    if args.resume_lr is not None and (not args.resume or not np.isfinite(args.resume_lr) or args.resume_lr <= 0):
+        parser.error("--resume-lr requires --resume and a finite positive learning rate")
     run(args.workspace.resolve(), args.epochs, args.resume, args.target_dice,
         args.min_epoch, args.patience, args.tumor_centered, args.max_zero_overlap,
-        args.split_manifest.resolve(), args.final_only)
+        args.split_manifest.resolve(), args.final_only, args.small_tumor_size_manifest, args.resume_lr)

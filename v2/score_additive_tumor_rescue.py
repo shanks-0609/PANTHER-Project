@@ -1,5 +1,6 @@
 """Test additive tumor rescue on the fixed, paired Task 1 folds."""
 import argparse
+import json
 import os
 from pathlib import Path
 from statistics import median
@@ -40,14 +41,35 @@ def score(prediction, truth, spacing):
     return tumor_metrics(prediction[box].astype(np.uint8), truth[box].astype(np.uint8), spacing)
 
 
-def run(out):
+def run(out, local_scores=None, continuation_logs=None):
     os.environ["nnUNet_compile"] = "false"
     import torch
     from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
 
     torch.set_num_threads(2)
     local = Path("v2/local")
-    full, crop, _, _ = load_pairs(local, Path("../Panther-backup-20261222-190947"))
+    backups = Path("../Panther-backup-20261222-190947")
+    full, crop, _, _ = load_pairs(local, backups)
+    runs = {}
+    if continuation_logs:
+        continued = {}
+        for fold in range(5):
+            run_path = experiment(continuation_logs, fold)
+            report = read(run_path / "best.json")
+            config = read(run_path / "config.json")
+            completion = read(run_path / "completion.json")
+            reference_run = experiment(local / f"nnunet-cropfold{fold}", fold)
+            reference = read(reference_run / "best.json")
+            if (report["epoch"] != 56 or completion["epochs"] != 56 or config["completed_before"] != 50
+                    or not config["final_only"] or not config["small_tumor_median_ml"]
+                    or report["split"] != reference["split"]
+                    or {r["case"] for r in report["cases"]} != {r["case"] for r in reference["cases"]}):
+                raise ValueError(f"Unexpected continuation protocol in fold {fold}")
+            runs[fold] = (run_path, report)
+            continued.update({row["case"]: row for row in report["cases"]})
+        if continued.keys() != crop.keys():
+            raise ValueError("Continuation cases differ from the original crop cohort")
+        crop = continued
     initial = {key: full[key] if row["empty_prediction"] else row for key, row in crop.items()}
     joint_misses = {key for key in initial if full[key]["dice"] == crop[key]["dice"] == 0}
     thresholds = (.25, .30, .35)
@@ -61,12 +83,16 @@ def run(out):
     for fold in range(5):
         standard = local / f"nnunet-fold{fold}"
         workspace = local / f"nnunet-cropfold{fold}"
-        full_run, crop_run = experiment(standard, fold), experiment(workspace, fold)
+        full_run = experiment(standard, fold)
+        crop_run, crop_report = runs[fold] if continuation_logs else (
+            experiment(workspace, fold), None)
+        if crop_report is None:
+            crop_report = read(crop_run / "best.json")
         manifest = workspace / "crop_split.json"
         offsets = read(manifest)["crop_offsets"]
         refs = {Path(row["label"]).stem: row["label"] for row in load_split(
             1, "val", manifest=local / "task1-folds" / f"fold-{fold}.json")}
-        checkpoint = Path(read(crop_run / "best.json")["checkpoint"])
+        checkpoint = Path(crop_report["checkpoint"])
         predictor = nnUNetPredictor(use_mirroring=False, perform_everything_on_device=False,
                                    allow_tqdm=False, device=torch.device("cuda"))
         predictor.initialize_from_trained_model_folder(str(checkpoint.parent.parent), ("all",),
@@ -81,7 +107,7 @@ def run(out):
             standard_mask = sitk.ReadImage(str(full_run / "best-at-epoch-50" / f"{key}.mha"))
             standard_values = sitk.GetArrayViewFromImage(standard_mask)
             whole_tumor = standard_values == 1
-            cropped_mask = sitk.ReadImage(str(crop_run / "best-at-epoch-50" / f"{key}.mha"))
+            cropped_mask = sitk.ReadImage(str(crop_run / f"best-at-epoch-{crop_report['epoch']:02d}" / f"{key}.mha"))
             crop_tumor = sitk.GetArrayViewFromImage(cropped_mask) == 1
             baseline = crop_tumor if crop_tumor.any() else whole_tumor
             pixels, props = reader.read_images([row["image"]])
@@ -120,6 +146,10 @@ def run(out):
         print(f"Fold {fold}: paired rescue comparison scored", flush=True)
 
     initial_summary = summarize(list(initial.values()))
+    if local_scores:
+        chosen = "Gated union + soft focus (0.25)"
+        local_scores.write_text(json.dumps({"empty_fallback": initial, "fixed_rescue": scored[chosen]},
+                                          allow_nan=False, indent=2), encoding="utf-8")
     initial_misses = {key for key, row in initial.items() if row["dice"] == 0}
     if len(joint_audit) != len(joint_misses) or len(initial) != 92:
         raise ValueError("Incomplete case audit")
@@ -150,11 +180,17 @@ These retrospective rules preserve every voxel of the empty-mask fallback. The f
 
 The highest-Dice tested candidate was **{name}** at **{score_value:.5f}**, with **{misses}** misses, **{joint}** joint misses recovered and **zero new misses**. All 92 baseline masks were nonempty and all rules kept them, so the boundary means use the same 92 scans. Checkpoint backups and the shared audited split were verified. Candidate comparison and selection used these same internal folds. Independent performance remains unmeasured.
 """
-    out.write_text(text, encoding="utf-8")
+    if out:
+        out.write_text(text, encoding="utf-8")
     print(text, flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path("v2/TASK1_ADDITIVE_RESCUE.md"))
-    run(parser.parse_args().out)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--local-scores", type=Path)
+    parser.add_argument("--continuation-logs", type=Path)
+    args = parser.parse_args()
+    out = args.out or (None if args.local_scores or args.continuation_logs
+                       else Path("v2/TASK1_ADDITIVE_RESCUE.md"))
+    run(out, args.local_scores, args.continuation_logs)

@@ -36,3 +36,9 @@ A retrospective audit found that a predicted-pancreas box with 20 mm margin cont
 Use `python -m v2.nnunet_crop_fold <workspace> <fold-manifest> <standard-fold-experiment>` to prepare the data. Training crops come from the training reference pancreas. Held-out crops come from the frozen fold-0 model's predicted pancreas, with full-volume fallback when that mask is absent. Only cropped training scans enter planning. Use the standard 3D full-resolution planner with a 5 GB target, then run `python -m v2.nnunet_pilot <workspace> --split-manifest <workspace>/crop_split.json --epochs 50 --final-only`. Predictions are placed back on their original MRI grids before scoring so any clipped reference tumor still counts as missed.
 
 This is a paired pipeline comparison on one development fold. Cropping can change both model plans and appearance. Compare additional frozen folds only if the initial result gives a reason to pursue the approach.
+
+## Small-tumor continuation
+
+The five joint misses motivate a new training test. The crop boxes included each reference tumor, but both models predicted no overlap. Resume each frozen crop-trained fold for six fixed epochs from its saved epoch-50 optimizer state. Assign double case-sampling weight to the smaller half of tumors based on physical volume in that fold's training labels. Retain the previous patch sampler and augmentation. Use a polynomial restart at a learning rate of 0.001.
+
+Run v2/run_small_tumor_folds.ps1 with the prepared crop workspaces. Evaluate epoch 56 only, with the same held-out scans and native MRI grids. Compare the fixed empty-mask fallback and the previous additive rule with their original results. A candidate meets the requested target only if its mean Dice exceeds 0.500, it introduces no newly missed scans relative to the original additive rule, and mean HD95 falls on the common finite-distance scans.
