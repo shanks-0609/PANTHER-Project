@@ -53,7 +53,7 @@ GPU temperature peaked at 78.38°C during folds 1–4. Training and scheduled ch
 
 ## Transfer disagreement rescue
 
-The next pilot audits the two tumors newly missed by standalone transfer. Freeze one inference rule before scoring. Start with the pretrained mask, and add the frozen gate only if it has tumor voxels and the two masks have no overlap. This preserves pretrained voxels when the rule activates. Score the same 92 scans, report changes in Dice, misses, matched HD95 and added false positives, and keep the per-case audit local. The GPU replay is running with the existing cooldown policy.
+The pilot audited the two tumors newly missed by standalone transfer. The fixed rule starts with the pretrained mask and adds the frozen gate only when it has tumor voxels and the two masks have no overlap. On the same 92 scans, the rule reached 0.56588 tumor Dice and four misses, compared with 0.56180 and five misses for standalone transfer. Matched HD95 was 25.75 mm versus 25.13 mm. [Paired rescue results](TASK1_TRANSFER_DISAGREEMENT_RESULTS.md)
 
 ```powershell
 python -m v2.score_transfer_disagreement --out v2/local/transfer-ct/disagreement
