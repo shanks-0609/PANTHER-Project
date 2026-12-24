@@ -45,6 +45,8 @@ The scorer reads the verified epoch-50 replay and checks its exact held-out case
 
 ## Standalone transfer across all five folds
 
-The four remaining folds now use the exact epoch-50 pilot recipe. Each fold starts from the same verified pre-MRI checkpoint. Training uses batch size 1 and a 64 × 96 × 128 patch, with 25 epochs at initial LR 0.001 followed by a 25-epoch continuation at restart LR 0.0005. The serial worker scores each fold before advancing. Report folds 1–4 together and then pool all 92 scans. The comparison is standalone transfer versus the frozen gate. [Paired results](TASK1_TRANSFER_POOLED_RESULTS.md)
+All four remaining folds completed the epoch-50 pilot recipe. Each fold started from the same verified pre-MRI checkpoint. Training used batch size 1 and a 64 × 96 × 128 patch, with 25 epochs at initial LR 0.001 followed by a 25-epoch continuation at restart LR 0.0005. The pooled comparison verified 92 distinct held-out scans. [Paired results](TASK1_TRANSFER_POOLED_RESULTS.md)
 
-The trainer checks GPU temperature at each epoch boundary, waits from 80°C until 75°C or cooler, and exits if cooling exceeds five minutes. The local sampler records temperature every five seconds. Scheduled checks follow the estimated end of each fold.
+Standalone transfer improved mean Dice in every fold. Across all 92 scans it reached 0.56180 Dice and 25.13 mm matched HD95, compared with 0.51504 and 34.68 mm for the frozen gate. It recovered one missed tumor and introduced two new misses. On the 73 scans from folds 1–4, it reached 0.56497 versus 0.52318 Dice, with four misses in each arm and matched HD95 of 26.23 versus 34.10 mm. The existing demo default remains in place given the missed-tumor tradeoff.
+
+GPU temperature peaked at 78.38°C during folds 1–4. Training and scheduled checks are complete.
