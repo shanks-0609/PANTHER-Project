@@ -5,11 +5,13 @@ from pathlib import Path
 
 import numpy as np
 import SimpleITK as sitk
+from scipy.ndimage import distance_transform_edt, find_objects
 from scipy.spatial import cKDTree
 
 from v2.data_audit import load_split
 from v2.nnunet_pilot import cool_if_needed
 from v2.pool_resenc_transfer import load_fold, transfer_run
+from v2.pool_task1_crop_folds import read
 from v2.predict_task1 import fold_runs
 from v2.score_additive_tumor_rescue import score
 from v2.score_resenc_continuation import compare
@@ -23,7 +25,24 @@ def rescue(transfer, gate):
     return transfer, False
 
 
-def case_result(row, models, candidate, gate_scores, transfer_scores):
+def extend_boundary(transfer, gate, spacing):
+    """Add gate voxels within 3 mm for overlapping masks, on the original grid."""
+    if not np.any(transfer & gate):
+        return transfer
+    extent = find_objects(transfer, max_label=1)[0]
+    padding = np.ceil(3 / spacing).astype(int)
+    window = tuple(slice(max(0, edge.start - pad), min(n, edge.stop + pad))
+                   for edge, pad, n in zip(extent, padding, transfer.shape, strict=True))
+    candidate = gate[window] & ~transfer[window]
+    if not candidate.any():
+        return transfer
+    distance = distance_transform_edt(~transfer[window], sampling=spacing)
+    result = transfer.copy()
+    result[window] |= candidate & (distance <= 3)
+    return result
+
+
+def case_result(row, models, candidate, gate_scores, transfer_scores, near_boundary):
     image = sitk.ReadImage(row["image"])
     reference = sitk.ReadImage(row["label"])
     case = Path(row["label"]).stem
@@ -46,12 +65,19 @@ def case_result(row, models, candidate, gate_scores, transfer_scores):
             nearest = float(cKDTree(np.argwhere(truth) * spacing).query(np.argwhere(pretrained) * spacing)[0].min())
         audit = dict(empty=not pretrained.any(), nearest_truth_mm=nearest,
                      predictions_overlap=bool(np.any(pretrained & gate)))
-    return dict(score=score(prediction, truth, spacing), triggered=triggered, audit=audit,
-                added_false_positive_ml=float(np.count_nonzero(prediction & ~pretrained & ~truth)
-                                              * spacing.prod() / 1000))
+    result = dict(score=score(prediction, truth, spacing), triggered=triggered, audit=audit,
+                  added_false_positive_ml=float(np.count_nonzero(prediction & ~pretrained & ~truth)
+                                                * spacing.prod() / 1000))
+    if near_boundary:
+        extended = prediction if triggered else extend_boundary(pretrained, gate, spacing)
+        added = extended & ~prediction
+        result.update(boundary_score=score(extended, truth, spacing) if added.any() else result["score"],
+                      boundary_changed=bool(added.any()),
+                      boundary_false_positive_ml=float(np.count_nonzero(added & ~truth) * spacing.prod() / 1000))
+    return result
 
 
-def run(out):
+def run(out, near_boundary=False):
     os.environ["nnUNet_compile"] = "false"
     import torch
 
@@ -70,10 +96,14 @@ def run(out):
         for row in rows:
             cool_if_needed()
             case = Path(row["label"]).stem
-            cases[case] = case_result(row, models, candidate, gate, transfer)
+            cases[case] = case_result(row, models, candidate, gate, transfer, near_boundary)
             print(f"Fold {fold}: {len(cases)}/{len(rows)}", flush=True)
         if cases.keys() != gate.keys():
             raise ValueError("Incomplete fold coverage")
+        if near_boundary:
+            prior = read(local / "transfer-ct" / "disagreement" / f"fold-{fold}.json")
+            if prior.keys() != cases.keys() or any(prior[key]["score"] != cases[key]["score"] for key in cases):
+                raise ValueError("The published disjoint rule did not reproduce")
         save(out / f"fold-{fold}.json", cases)
         all_transfer.update(transfer)
         all_gate.update(gate)
@@ -85,11 +115,17 @@ def run(out):
 
     hybrid = {case: row["score"] for case, row in all_cases.items()}
     arms = {"Frozen gate": all_gate, "Standalone transfer": all_transfer, "Disjoint-mask rescue": hybrid}
+    if near_boundary:
+        boundary = {case: row["boundary_score"] for case, row in all_cases.items()}
+        arms["Disjoint rescue + 3 mm boundary"] = boundary
     common = [case for case in hybrid if all(arm[case]["hd95_mm"] is not None for arm in arms.values())]
     text = ["# Transfer disagreement rescue", "",
             "Before scoring, freeze the rule to preserve the epoch-50 pretrained mask and add the frozen gate only when it predicts tumor and the masks do not overlap. The rule uses no reference labels during inference.", "",
             "| Method | Mean tumor Dice | Zero-overlap scans | Mean HD95 (mm), common scans | Finite HD95 cases |",
             "| --- | ---: | ---: | ---: | ---: |"]
+    if near_boundary:
+        text[0] = "# Transfer boundary rescue"
+        text.insert(3, "The boundary variant keeps all disjoint-rescue voxels. For overlapping predictions it adds only frozen-gate voxels within 3 mm of the pretrained mask. The radius was chosen after reviewing the previous internal pilot.")
     for name, rows in arms.items():
         dice = np.mean([row["dice"] for row in rows.values()])
         misses = sum(row["dice"] == 0 for row in rows.values())
@@ -108,10 +144,23 @@ def run(out):
              f"{sum(row['audit']['empty'] for row in audit)} transfer masks were empty, "
              f"{sum(row['audit']['predictions_overlap'] for row in audit)} overlapped the frozen gate, and the rule recovered {recovered}. "
              "The comparison remains internal. No model was retrained.", ""]
+    if near_boundary:
+        change = compare(hybrid, boundary, .0)
+        changed = sum(row["boundary_changed"] for row in all_cases.values())
+        added_fp = np.mean([row["boundary_false_positive_ml"] for row in all_cases.values()])
+        near_misses = sum(row["boundary_score"]["dice"] > 0 and row["score"]["dice"] == 0 for row in audit)
+        text.extend([f"The boundary rule changed {changed}/92 predictions and changed Dice by "
+                     f"{change['dice_change']:+.5f} versus the disjoint rule. It recovered {change['recovered_misses']} "
+                     f"of its misses, including {near_misses} from the two-case audit, and introduced "
+                     f"{change['new_misses']} new misses. Additional false positives average {added_fp:.2f} mL per scan.",
+                     f"Across {change['matched_hd95_pairs']} matched scans, mean HD95 was "
+                     f"{change['old_matched_hd95']:.2f} mm with the disjoint rule and {change['new_matched_hd95']:.2f} mm after boundary rescue.", ""])
     (out / "results.md").write_text("\n".join(text), encoding="utf-8")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    run(parser.parse_args().out)
+    parser.add_argument("--near-boundary", action="store_true")
+    args = parser.parse_args()
+    run(args.out, args.near_boundary)
