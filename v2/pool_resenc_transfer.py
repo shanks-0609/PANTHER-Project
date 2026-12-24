@@ -8,12 +8,17 @@ from v2.predict_task1 import fold_runs
 from v2.score_resenc_continuation import compare
 
 
-def load_fold(local, fold):
+def transfer_run(local, fold):
     root = local / "transfer-ct"
     log = root / (f"fold-{fold}-50.log" if fold else "transfer50-train.log")
     prefix = "Experiment directory: "
-    run = Path(next(line.removeprefix(prefix) for line in log.read_text().splitlines()
-                    if line.startswith(prefix)))
+    return Path(next(line.removeprefix(prefix) for line in log.read_text().splitlines()
+                     if line.startswith(prefix)))
+
+
+def load_fold(local, fold):
+    root = local / "transfer-ct"
+    run = transfer_run(local, fold)
     report = read(run / "best.json")
     initial = read(Path(report["resumed_from"]))
     reference = read(fold_runs(local, fold)[2] / "best.json")

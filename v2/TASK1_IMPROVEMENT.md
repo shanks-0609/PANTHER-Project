@@ -50,3 +50,11 @@ All four remaining folds completed the epoch-50 pilot recipe. Each fold started 
 Standalone transfer improved mean Dice in every fold. Across all 92 scans it reached 0.56180 Dice and 25.13 mm matched HD95, compared with 0.51504 and 34.68 mm for the frozen gate. It recovered one missed tumor and introduced two new misses. On the 73 scans from folds 1–4, it reached 0.56497 versus 0.52318 Dice, with four misses in each arm and matched HD95 of 26.23 versus 34.10 mm. The existing demo default remains in place given the missed-tumor tradeoff.
 
 GPU temperature peaked at 78.38°C during folds 1–4. Training and scheduled checks are complete.
+
+## Transfer disagreement rescue
+
+The next pilot audits the two tumors newly missed by standalone transfer. Freeze one inference rule before scoring. Start with the pretrained mask, and add the frozen gate only if it has tumor voxels and the two masks have no overlap. This preserves pretrained voxels when the rule activates. Score the same 92 scans, report changes in Dice, misses, matched HD95 and added false positives, and keep the per-case audit local. The GPU replay is running with the existing cooldown policy.
+
+```powershell
+python -m v2.score_transfer_disagreement --out v2/local/transfer-ct/disagreement
+```
