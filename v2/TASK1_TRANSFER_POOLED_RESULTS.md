@@ -6,5 +6,6 @@ Standalone transfer uses the published pre-MRI initialization and a frozen fold-
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fold 0 | 19 | 0.48377 | 0.54965 | 0 | 1 | 1 | 0 | 36.91 | 20.98 | 19 |
 | Fold 1 | 19 | 0.51567 | 0.59573 | 0 | 0 | 0 | 0 | 29.21 | 16.83 | 19 |
+| Fold 2 | 18 | 0.63374 | 0.63658 | 0 | 0 | 0 | 0 | 34.09 | 40.80 | 18 |
 
 A miss is a tumor with zero overlap. HD95 compares only scans with a finite distance under both approaches. This is internal evaluation.
