@@ -42,3 +42,9 @@ $python = 'v2/local/nnunet-env/Scripts/python.exe'
 ```
 
 The scorer reads the verified epoch-50 replay and checks its exact held-out case set and fallback scores. It keeps the paired comparison local until aggregate results are reviewed.
+
+## Standalone transfer across all five folds
+
+The four remaining folds now use the exact epoch-50 pilot recipe. Each fold starts from the same verified pre-MRI checkpoint. Training uses batch size 1 and a 64 × 96 × 128 patch, with 25 epochs at initial LR 0.001 followed by a 25-epoch continuation at restart LR 0.0005. The serial worker scores each fold before advancing. Report folds 1–4 together and then pool all 92 scans. The comparison is standalone transfer versus the frozen gate. [Paired results](TASK1_TRANSFER_POOLED_RESULTS.md)
+
+The trainer checks GPU temperature at each epoch boundary, waits from 80°C until 75°C or cooler, and exits if cooling exceeds five minutes. The local sampler records temperature every five seconds. Scheduled checks follow the estimated end of each fold.

@@ -1,0 +1,9 @@
+# Epoch-50 pretrained ResEnc-L comparison
+
+Standalone transfer uses the published pre-MRI initialization and a frozen fold-specific training set. Each run starts at LR 0.001 for 25 epochs, then resumes through epoch 50 at LR 0.0005. Metrics use the held-out MRI grid. Fold 0 informed the recipe. Folds 1–4 test whether the result carries over within the existing dataset.
+
+| Cohort | Scans | Frozen gate Dice | Transfer Dice | Frozen gate misses | Transfer misses | New misses | Recovered misses | Frozen gate HD95 (mm) | Transfer HD95 (mm) | Matched HD95 scans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fold 0 | 19 | 0.48377 | 0.54965 | 0 | 1 | 1 | 0 | 36.91 | 20.98 | 19 |
+
+A miss is a tumor with zero overlap. HD95 compares only scans with a finite distance under both approaches. This is internal evaluation.
