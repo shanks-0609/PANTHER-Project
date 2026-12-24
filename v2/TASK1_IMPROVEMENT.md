@@ -63,6 +63,8 @@ python -m v2.score_transfer_disagreement --out v2/local/transfer-ct/disagreement
 
 The remaining audited miss was a near miss, with the pretrained mask 1.68 mm from the reference tumor, and the two prediction masks overlapped. The new internal experiment freezes a 3 mm margin before scoring. On overlapping masks, it adds only frozen-gate voxels within that physical distance of the pretrained mask, while preserving the disjoint-rescue behavior. Replay all 92 scans and verify the original disjoint scores before comparing Dice, misses, matched HD95 and added false-positive volume. The prior audit informed the margin, so these results are exploratory.
 
+The boundary rule recovered the remaining audited miss with zero new misses. It reached 0.57824 mean Dice and three misses across 92 scans, with mean HD95 of 24.51 mm versus 25.57 mm for disjoint rescue on the same 92 scans. The rule added 0.82 mL of false-positive volume per scan on average beyond disjoint rescue. [Paired boundary results](TASK1_TRANSFER_BOUNDARY_RESULTS.md)
+
 ```powershell
 python -m v2.score_transfer_disagreement --near-boundary --out v2/local/transfer-ct/boundary
 ```
