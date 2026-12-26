@@ -11,3 +11,9 @@ Use an existing crop workspace with the anisotropic transfer plan and its comple
 Evaluate mean tumor Dice, new and recovered misses, and matched HD95 in the original MRI grid. Expand only if the pilot increases Dice with zero new misses. If it passes, reuse the chosen patch on the remaining folds with the fixed patch option. Resampling changes voxel representation and the selected patch can also change physical coverage. Report both settings and keep the result scoped to internal evaluation.
 
 The fold-0 pilot passed its expansion rule. See the [paired results](TASK1_ISOTROPIC_RESULTS.md) for the completed folds and the comparison against prior research models. The pooled report includes folds 1–4 separately because fold 0 selected the spacing and patch recipe for expansion.
+
+## Fixed continuation
+
+The epoch-95 experiment resumes each completed isotropic fold from its epoch-50 model, optimizer and gradient scaler at a learning rate of 0.00025. It retains the fold, crop, 1 mm spacing, and 192 × 128 × 160 mm patch. The outer fold is scored at the fixed cap. The optional exploratory extension continues folds 0 and 1 from epoch 95 to 120 at 0.000125. Compare each result with its starting checkpoint and the boundary-rescue reference on the same scans. Report paired Dice, new and recovered misses, matched HD95, and the number of scans with finite distances.
+
+Use the original data checkout when training. Pass an existing path to the trainer's optional experiment-root flag to store outputs on a separate volume. The continuation scorer reads local epoch logs and verifies the source checkpoint, split, fixed cap and case coverage before producing aggregate Markdown.

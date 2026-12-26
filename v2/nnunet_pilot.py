@@ -97,8 +97,8 @@ def weight_smaller_tumors(loader, manifest, native_manifest):
 def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None,
         tumor_centered=False, max_zero_overlap=None, manifest=MANIFEST, final_only=False,
         size_manifest=None, resume_lr=None, plans_identifier="Panther5GB", pretrained=None,
-        initial_lr=None, tumor_patch_fraction=None, train_loss_patience=None):
-    experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
+        initial_lr=None, tumor_patch_fraction=None, train_loss_patience=None, experiment_root=None):
+    experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=experiment_root or workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
     os.environ["nnUNet_preprocessed"] = str(workspace / "preprocessed")
@@ -338,6 +338,8 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
+    parser.add_argument("--experiment-root", type=Path,
+                        help="Existing directory where experiment outputs will be written")
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--resume", type=Path, help="An experiment best.json with a resumable checkpoint")
     parser.add_argument("--target-dice", type=float)
@@ -389,4 +391,4 @@ if __name__ == "__main__":
         args.min_epoch, args.patience, args.tumor_centered, args.max_zero_overlap,
         args.split_manifest.resolve(), args.final_only, args.small_tumor_size_manifest, args.resume_lr,
         args.plans_identifier, args.pretrained, args.initial_lr, args.tumor_patch_fraction,
-        args.train_loss_patience)
+        args.train_loss_patience, args.experiment_root.resolve(strict=True) if args.experiment_root else None)
