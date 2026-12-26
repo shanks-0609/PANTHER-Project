@@ -5,7 +5,6 @@ from pathlib import Path
 
 import numpy as np
 import SimpleITK as sitk
-from scipy.ndimage import distance_transform_edt, find_objects
 from scipy.spatial import cKDTree
 
 from v2.data_audit import load_split
@@ -16,30 +15,7 @@ from v2.predict_task1 import fold_runs
 from v2.score_additive_tumor_rescue import score
 from v2.score_resenc_continuation import compare
 from v2.score_resenc_reuse import tumor
-from v2.validate_resenc_external import load_predictor, predict, save
-
-
-def rescue(transfer, gate):
-    if gate.any() and not np.any(transfer & gate):
-        return transfer | gate, True
-    return transfer, False
-
-
-def extend_boundary(transfer, gate, spacing):
-    """Add gate voxels within 3 mm for overlapping masks, on the original grid."""
-    if not np.any(transfer & gate):
-        return transfer
-    extent = find_objects(transfer, max_label=1)[0]
-    padding = np.ceil(3 / spacing).astype(int)
-    window = tuple(slice(max(0, edge.start - pad), min(n, edge.stop + pad))
-                   for edge, pad, n in zip(extent, padding, transfer.shape, strict=True))
-    candidate = gate[window] & ~transfer[window]
-    if not candidate.any():
-        return transfer
-    distance = distance_transform_edt(~transfer[window], sampling=spacing)
-    result = transfer.copy()
-    result[window] |= candidate & (distance <= 3)
-    return result
+from v2.validate_resenc_external import extend_boundary, load_predictor, predict, rescue, save
 
 
 def case_result(row, models, candidate, gate_scores, transfer_scores, near_boundary):

@@ -77,9 +77,16 @@ def train(args):
         model.load_state_dict(checkpoint["model_state_dict"])
     model.to(device)
     learning_rate = 1e-4 if fine_tune else 3e-4
+    encoder_lr = 1e-5 if args.init and args.task == 2 else learning_rate
+    if getattr(args, "match_encoder_lr", False):
+        encoder_lr = learning_rate
+    if device.type == "cuda" and getattr(args, "thermal_guard", False):
+        from .nnunet_pilot import cool_if_needed
+    else:
+        cool_if_needed = None
     optimizer = torch.optim.AdamW([
         {"params": [p for k, p in model.named_parameters() if k.startswith(ENCODER)],
-         "lr": 1e-5 if args.init and args.task == 2 else learning_rate},
+         "lr": encoder_lr},
         {"params": [p for k, p in model.named_parameters() if not k.startswith(ENCODER)]},
     ], lr=learning_rate, weight_decay=1e-4)
     criterion = DiceCELoss(include_background=False, to_onehot_y=True, softmax=True)
@@ -91,6 +98,8 @@ def train(args):
         print(run, flush=True)
     best = -math.inf
     for epoch in range(1, args.epochs + 1):
+        if cool_if_needed is not None:
+            cool_if_needed()
         started = perf_counter()
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats()
@@ -155,6 +164,10 @@ if __name__ == "__main__":
     parser.add_argument("--pretrain", action="store_true")
     parser.add_argument("--smoke", action="store_true", help="One real patch update without saving")
     parser.add_argument("--init", type=Path)
+    parser.add_argument("--match-encoder-lr", action="store_true",
+                        help="Use the base learning rate for the encoder during Task 2 transfer")
+    parser.add_argument("--thermal-guard", action="store_true",
+                        help="Pause CUDA training between epochs when the GPU reaches 80 C")
     parser.add_argument("--fine-tune", type=Path, help="Start from a supervised checkpoint of the same task and split")
     parser.add_argument("--train-patch", nargs=3, type=int, default=PATCH, metavar=("X", "Y", "Z"),
                         help="Training patch dimensions, in voxels")

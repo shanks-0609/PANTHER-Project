@@ -38,3 +38,11 @@ $python = 'v2/local/nnunet-env/Scripts/python.exe'
 ```
 
 The runner writes each completed case atomically and resumes from the saved progress in the same directory. It checks fingerprints for the runner, manifests, external file contents, checkpoints and model plans. The summary records completed folds and the final case-level bootstrap. Use the GPU replay log to monitor a running process.
+
+## Transfer boundary research candidate
+
+Add `--include-transfer` to evaluate the frozen epoch-50 transfer model and its 3 mm boundary rescue alongside the original comparison. Use a fresh output directory for this protocol. The internal replay compares live transfer masks with the archived masks. It reports boundary scores for MRI spacing and verifies the original scores with the label spacing used in the archived scorer. The two spacings can differ at floating-point precision on aligned scans, which affects voxels exactly 3 mm away. Independent inference always uses MRI spacing. Report patient-bootstrap Dice differences against the gate, missed tumors and matched HD95 coverage. Keep the 3 mm radius fixed.
+
+```powershell
+& $python -m v2.validate_resenc_external --include-transfer --out v2/local/transfer-external-icm --manifest v2/local/icm-positive.json
+```

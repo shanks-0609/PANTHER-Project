@@ -63,8 +63,24 @@ python -m v2.score_transfer_disagreement --out v2/local/transfer-ct/disagreement
 
 The remaining audited miss was a near miss, with the pretrained mask 1.68 mm from the reference tumor, and the two prediction masks overlapped. The new internal experiment freezes a 3 mm margin before scoring. On overlapping masks, it adds only frozen-gate voxels within that physical distance of the pretrained mask, while preserving the disjoint-rescue behavior. Replay all 92 scans and verify the original disjoint scores before comparing Dice, misses, matched HD95 and added false-positive volume. The prior audit informed the margin, so these results are exploratory.
 
-The boundary rule recovered the remaining audited miss with zero new misses. It reached 0.57824 mean Dice and three misses across 92 scans, with mean HD95 of 24.51 mm versus 25.57 mm for disjoint rescue on the same 92 scans. The rule added 0.82 mL of false-positive volume per scan on average beyond disjoint rescue. [Paired boundary results](TASK1_TRANSFER_BOUNDARY_RESULTS.md)
+The boundary rule recovered the remaining audited miss with zero new misses. It reached 0.57824 mean Dice and three misses across 92 scans, with mean HD95 of 24.51 mm versus 25.57 mm for disjoint rescue on the same 92 scans. The rule added 0.82 mL of false-positive volume per scan on average beyond disjoint rescue. This is the current internal Task 1 research leader. The frozen gate reached 0.51504 Dice, four misses, and 34.40 mm HD95 on all 92 scans. Independent validation of the boundary rule is pending. [Paired boundary results](TASK1_TRANSFER_BOUNDARY_RESULTS.md)
+
+A replay of all four live checkpoints reproduced the archived component masks and boundary scores on all 92 scans using the archived label-spacing convention. The export uses MRI spacing at the 3 mm cutoff and scored 0.57802 mean tumor Dice, three misses, 24.53 mm HD95, and 0.74044 surface Dice at 5 mm on the same scans. It recovered one miss against the frozen gate with zero new misses.
 
 ```powershell
 python -m v2.score_transfer_disagreement --near-boundary --out v2/local/transfer-ct/boundary
 ```
+
+Export the research candidate with the four matching checkpoints from one fold. For an internal case, choose its held-out fold.
+
+```powershell
+$python = 'v2/local/nnunet-env/Scripts/python.exe'
+& $python -m v2.predict_task1 "path/to/image.mha" "path/to/new-mask.mha" --fold 0 --arm transfer-boundary
+& $python -m v2.validate_resenc_external --include-transfer --out v2/local/transfer-replay
+```
+
+## Crop-trained transfer
+
+The crop pilot trained the same ResEnc-L architecture on fold-0 pancreas crops with the same pre-MRI weights, patch and batch sizes, 50-epoch budget, and two-stage learning-rate schedule as full-volume transfer. Validation crops were defined by the frozen standard model. Scoring used the original MRI grids. Fold 0 passed the expansion screen against full-volume transfer, improving Dice from 0.54965 to 0.57843 with zero new misses and reducing matched HD95 from 20.98 to 16.54 mm.
+
+All five folds completed. Across 92 scans, crop transfer reached 0.57563 mean Dice with six misses. Standalone full-volume transfer scored 0.56180 with five misses, and live boundary rescue scored 0.57802 with three misses. In 91 scans with a finite distance under crop transfer and boundary rescue, crop transfer reduced mean HD95 from 24.15 mm to 17.29 mm. Its three additional misses against boundary rescue favor the boundary pipeline as the current research candidate. The paired Dice difference was −0.00239 with a 95% bootstrap interval of −0.04188 to +0.03564. This remains an internal comparison. [Fold and pooled results](TASK1_CROP_TRANSFER_RESULTS.md)

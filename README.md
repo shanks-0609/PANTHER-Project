@@ -13,19 +13,21 @@ Mean tumor Dice is the average overlap on 92 held-out scans across five internal
 | Crop inference with full-volume fallback | 0.48851 | 8/92 | 25.55 mm |
 | Add all ResEnc tumor voxels | 0.49749 | 4/92 | 54.26 mm |
 | Add ResEnc tumor voxels at ≥0.80 confidence within 20 mm of the predicted pancreas | 0.51504 | 4/92 | 34.40 mm |
+| CT-pretrained ResEnc-L with 3 mm boundary rescue | 0.57802 | 3/92 | 24.53 mm |
 
-The gated rule added zero new misses and reproduced these results in a full GPU replay. The fallback remains the demo default because it had the lowest mean boundary error. See the [replay and validation protocol](v2/TASK1_EXTERNAL_VALIDATION.md) and [model improvement pipeline](v2/TASK1_IMPROVEMENT.md). These are internal research results. Independent validation is pending.
+Boundary rescue led the internal Task 1 comparison. Crop-trained transfer scored 0.57563 Dice with six misses. Its HD95 was lower on the 91 scans with finite distances for both models. Task 2 scratch training led the matched transfer comparison, and both models performed poorly. Independent Task 1 validation awaits approved ICM Montpellier scans and their source mapping. [Crop transfer results](v2/TASK1_CROP_TRANSFER_RESULTS.md) · [Task 2 results](v2/TASK2_MATCHED_RESULTS.md) · [Independent validation protocol](v2/TASK1_EXTERNAL_VALIDATION.md)
 
 ## Export a research demo mask
 
-Use Python with CUDA PyTorch and nnU-Net v2.9.1, and the local epoch-50 model triplet. For the scan to be a held-out example, choose its corresponding fold.
+Use Python with CUDA PyTorch and nnU-Net v2.9.1, and the local epoch-50 checkpoints. For the scan to be a held-out example, choose its corresponding fold.
 
 ```powershell
 python -m v2.predict_task1 path/to/arterial-mri.mha v2/local/demo-mask.mha --fold 0
 python -m v2.predict_task1 path/to/arterial-mri.mha v2/local/demo-gated-mask.mha --fold 0 --arm gated
+python -m v2.predict_task1 path/to/arterial-mri.mha v2/local/demo-boundary-mask.mha --fold 0 --arm transfer-boundary
 ```
 
-The command writes a binary tumor mask on the input MRI grid. Use `--runs FULL CROP RESENC` to supply experiment directories containing their epoch-50 best.json files instead of local fold logs. The model checkpoints and MRIs are kept locally. Research use only.
+The command writes a binary tumor mask on the input MRI grid. Use `--runs FULL CROP RESENC` to supply experiment directories containing their epoch-50 best.json files instead of local fold logs. When using explicit directories for boundary rescue, also pass the epoch-50 transfer directory with `--transfer-run`. The model checkpoints and MRIs are kept locally. Research use only.
 
 
 ## What counts as progress
