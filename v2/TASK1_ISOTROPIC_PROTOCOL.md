@@ -9,3 +9,5 @@ Use an existing crop workspace with the anisotropic transfer plan and its comple
     v2/local/nnunet-env/Scripts/python.exe -m v2.run_isotropic_crop "v2/local/nnunet-cropfold0" --out "v2/local/task1-isotropic/fold-0" --baseline-run "path/to/anisotropic-epoch-50-run" --pretrained "v2/local/transfer-ct/checkpoint_final.pth"
 
 Evaluate mean tumor Dice, new and recovered misses, and matched HD95 in the original MRI grid. Expand only if the pilot increases Dice with zero new misses. If it passes, reuse the chosen patch on the remaining folds with the fixed patch option. Resampling changes voxel representation and the selected patch can also change physical coverage. Report both settings and keep the result scoped to internal evaluation.
+
+The fold-0 pilot passed its expansion rule. See the [paired results](TASK1_ISOTROPIC_RESULTS.md) for the completed folds and the comparison against prior research models. The pooled report includes folds 1–4 separately because fold 0 selected the spacing and patch recipe for expansion.
