@@ -45,7 +45,7 @@ def load_folds(local, through):
             group = case.split("_", 1)[0]
             if patient_folds.setdefault(group, fold) != fold:
                 raise ValueError("A patient proxy occurs in multiple held-out folds")
-            pooled[case] = dict(prior[case], fold=fold, isotropic25=early[case], isotropic50=final[case])
+            pooled[case] = dict(prior[case], case=case, fold=fold, isotropic25=early[case], isotropic50=final[case])
     return list(pooled.values())
 
 
