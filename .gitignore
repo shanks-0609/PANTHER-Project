@@ -1,0 +1,8 @@
+dataset/
+outputs/
+.venv/
+__pycache__/
+*.pth
+*.pt
+*.mha
+*.nii*
