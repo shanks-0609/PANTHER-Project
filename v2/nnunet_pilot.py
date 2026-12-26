@@ -97,7 +97,7 @@ def weight_smaller_tumors(loader, manifest, native_manifest):
 def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None,
         tumor_centered=False, max_zero_overlap=None, manifest=MANIFEST, final_only=False,
         size_manifest=None, resume_lr=None, plans_identifier="Panther5GB", pretrained=None,
-        initial_lr=None):
+        initial_lr=None, tumor_patch_fraction=None, train_loss_patience=None):
     experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
@@ -141,14 +141,25 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
     size_cutoff = None
     if size_manifest:
         size_cutoff = weight_smaller_tumors(trainer.dataloader_train.data_loader, manifest, size_manifest)
-    if tumor_centered:
+    forced_patches = 0
+    tumor_class = spec["labels"]["tumor"]
+    if tumor_patch_fraction is not None:
+        training_loader = trainer.dataloader_train.data_loader
+        training_loader.oversample_foreground_percent = tumor_patch_fraction
+        training_loader.get_do_oversample = training_loader._probabilistic_oversampling
+        if tumor_patch_fraction > 0:
+            locations = training_loader._data.foreground_locations
+            if any(locations.count(case, tumor_class) == 0 for case in training_loader.indices):
+                raise ValueError("Tumor-centered oversampling requires a tumor in every preprocessed training case")
+    if tumor_centered or (tumor_patch_fraction is not None and tumor_patch_fraction > 0):
         # This pilot uses a single-threaded augmenter, so its training loader is local.
         # Keep random patches unchanged. Only foreground-forced crops select tumor.
         training_loader = trainer.dataloader_train.data_loader
         original_get_bbox = training_loader.get_bbox
-        tumor_class = spec["labels"]["tumor"]
 
         def tumor_bbox(identifier, data_shape, force_fg, overwrite_class=None, verbose=False):
+            nonlocal forced_patches
+            forced_patches += int(force_fg)
             selected = tumor_class if force_fg else overwrite_class
             return original_get_bbox(identifier, data_shape, force_fg, selected, verbose)
 
@@ -200,6 +211,8 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         "max_zero_overlap_for_selection": max_zero_overlap,
         "final_only": final_only,
         "small_tumor_median_ml": size_cutoff,
+        "probabilistic_tumor_patch_fraction": tumor_patch_fraction,
+        "train_loss_patience": train_loss_patience,
     }
     write_json(experiment / "config.json", config)
 
@@ -211,6 +224,9 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         write_json(experiment / "best.json", previous)
     run_started = perf_counter()
     stop_reason = "epoch cap"
+    loss_ema = None
+    best_loss_ema = float("inf")
+    last_loss_progress = completed_before
     for epoch in range(completed_before + 1, epochs + 1):
         cooling_seconds = cool_if_needed()
         trainer.set_deep_supervision_enabled(True)
@@ -219,23 +235,49 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
         torch.cuda.synchronize()
         torch.cuda.reset_peak_memory_stats()
         started = perf_counter()
-        outputs = [trainer.train_step(next(trainer.dataloader_train))
-                   for _ in range(trainer.num_iterations_per_epoch)]
+        forced_patches = tumor_positive_patches = 0
+        outputs = []
+        for _ in range(trainer.num_iterations_per_epoch):
+            batch = next(trainer.dataloader_train)
+            if tumor_patch_fraction is not None:
+                target = batch["target"]
+                target = target[0] if isinstance(target, (list, tuple)) else target
+                tumor_positive_patches += int((target == tumor_class).flatten(1).any(1).sum().item())
+            outputs.append(trainer.train_step(batch))
         torch.cuda.synchronize()
         training_seconds = perf_counter() - started
         peak_training_reserved = round(torch.cuda.max_memory_reserved() / 2**20)
-        trainer.on_train_epoch_end(outputs_to_host(outputs))
+        host_outputs = outputs_to_host(outputs)
+        trainer.on_train_epoch_end(host_outputs)
+        diagnostics = {}
+        training_stopped = False
+        if tumor_patch_fraction is not None:
+            diagnostics.update(forced_tumor_patches=forced_patches,
+                               tumor_positive_patches=tumor_positive_patches,
+                               total_training_patches=trainer.num_iterations_per_epoch * trainer.batch_size)
+        if train_loss_patience is not None:
+            loss = float(np.mean([output["loss"] for output in host_outputs]))
+            if not np.isfinite(loss):
+                raise FloatingPointError("Non-finite training loss")
+            loss_ema = loss if loss_ema is None else .3 * loss + .7 * loss_ema
+            if epoch <= completed_before + 6 or loss_ema < best_loss_ema - .005:
+                best_loss_ema = loss_ema
+                last_loss_progress = epoch
+            training_stopped = epoch - last_loss_progress >= train_loss_patience
+            diagnostics.update(train_loss=loss, train_loss_ema=loss_ema)
+            if training_stopped:
+                stop_reason = f"training loss plateau for {train_loss_patience} epochs"
         # Only the official held-out score below selects our reported checkpoint.
         with torch.no_grad():
             trainer.on_validation_epoch_start()
             diagnostic = trainer.validation_step(next(trainer.dataloader_val))
             trainer.on_validation_epoch_end(outputs_to_host([diagnostic]))
 
-        if final_only and epoch < epochs:
+        if final_only and epoch < epochs and not training_stopped:
             trainer.on_epoch_end()
             record = dict(epoch=epoch, train_seconds=training_seconds,
                           cooling_seconds=cooling_seconds,
-                          cuda_peak_training_reserved_mib=peak_training_reserved)
+                          cuda_peak_training_reserved_mib=peak_training_reserved, **diagnostics)
             with (experiment / "epochs.jsonl").open("a", encoding="utf-8") as history:
                 print(json.dumps(record, allow_nan=False), file=history)
             print(f"Training epoch {epoch}/{epochs}: {json.dumps(record)}", flush=True)
@@ -253,7 +295,7 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
                           validation_seconds=perf_counter() - started,
                           cooling_seconds=cooling_seconds, summary=summarize(rows),
                           zero_overlap_cases=sum(row["dice"] == 0 for row in rows),
-                          cuda_peak_training_reserved_mib=peak_training_reserved)
+                          cuda_peak_training_reserved_mib=peak_training_reserved, **diagnostics)
             within_miss_budget = max_zero_overlap is None or record["zero_overlap_cases"] <= max_zero_overlap
             if record["summary"]["dice"] > best_dice and within_miss_budget:
                 best_dice = record["summary"]["dice"]
@@ -277,6 +319,8 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
                                Path(trainer.output_folder) / "continuation_progress.safetensors"), cases=rows))
             finally:
                 trainer.current_epoch += 1
+        if training_stopped:
+            break
         if epoch >= min_epoch:
             if target_dice is not None and best_dice >= target_dice:
                 stop_reason = "target Dice reached"
@@ -301,6 +345,10 @@ if __name__ == "__main__":
     parser.add_argument("--patience", type=int)
     parser.add_argument("--tumor-centered", action="store_true",
                         help="Center foreground-forced training crops on tumor voxels")
+    parser.add_argument("--tumor-patch-fraction", type=float,
+                        help="Probability of forcing a tumor-centered patch, including at batch size one")
+    parser.add_argument("--train-loss-patience", type=int,
+                        help="With --final-only, stop on a sustained training-loss plateau")
     parser.add_argument("--max-zero-overlap", type=int,
                         help="Require this many or fewer zero-overlap scans when promoting a checkpoint")
     parser.add_argument("--split-manifest", type=Path, default=MANIFEST)
@@ -319,6 +367,12 @@ if __name__ == "__main__":
         parser.error("--min-epoch must be positive and no greater than the cap")
     if args.patience is not None and args.patience < 1:
         parser.error("--patience must be positive")
+    if args.tumor_patch_fraction is not None and not 0 <= args.tumor_patch_fraction <= 1:
+        parser.error("--tumor-patch-fraction must be between 0 and 1")
+    if args.tumor_patch_fraction == 0 and args.tumor_centered:
+        parser.error("A zero tumor patch fraction cannot be combined with --tumor-centered")
+    if args.train_loss_patience is not None and (not args.final_only or args.train_loss_patience < 1):
+        parser.error("--train-loss-patience requires --final-only and a positive value")
     if args.target_dice is not None and not 0 < args.target_dice <= 1:
         parser.error("--target-dice must be in (0, 1]")
     if args.max_zero_overlap is not None and args.max_zero_overlap < 0:
@@ -334,4 +388,5 @@ if __name__ == "__main__":
     run(args.workspace.resolve(), args.epochs, args.resume, args.target_dice,
         args.min_epoch, args.patience, args.tumor_centered, args.max_zero_overlap,
         args.split_manifest.resolve(), args.final_only, args.small_tumor_size_manifest, args.resume_lr,
-        args.plans_identifier, args.pretrained, args.initial_lr)
+        args.plans_identifier, args.pretrained, args.initial_lr, args.tumor_patch_fraction,
+        args.train_loss_patience)
