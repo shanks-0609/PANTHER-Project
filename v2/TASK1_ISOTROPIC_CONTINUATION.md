@@ -8,7 +8,10 @@ The 1 mm CT-pretrained crop model resumes from epoch 50 with its optimizer and s
 | Fold 1 | Isotropic epoch 50 | 0.69202 / 0.68720 | -0.00483 [-0.01365, +0.00367] | 0 | 0 | 0 | 9.82 / 9.84 | 19/19 |
 | Fold 2 | Isotropic epoch 50 | 0.69425 / 0.69288 | -0.00137 [-0.00818, +0.00635] | 0 | 0 | 0 | 9.12 / 9.40 | 18/18 |
 | Fold 3 | Isotropic epoch 50 | 0.55809 / 0.54238 | -0.01572 [-0.03102, -0.00413] | 2 | 0 | 0 | 16.45 / 16.68 | 18/18 |
-| 4/5 completed folds | Isotropic epoch 50 | 0.64433 / 0.63842 | -0.00592 [-0.01162, -0.00074] | 2 | 0 | 0 | 12.48 / 11.60 | 74/74 |
-| 4/5 completed folds | Boundary rescue | 0.58764 / 0.63842 | +0.05078 [+0.01223, +0.08954] | 2 | 1 | 0 | 23.74 / 11.60 | 74/74 |
-| Tumors below 5 mL | Isotropic epoch 50 | 0.60289 / 0.59812 | -0.00477 [-0.01645, +0.00576] | 1 | 0 | 0 | 10.25 / 10.59 | 25/25 |
-| Tumors below 5 mL | Boundary rescue | 0.50765 / 0.59812 | +0.09047 [+0.03567, +0.15234] | 1 | 0 | 0 | 21.52 / 10.59 | 25/25 |
+| Fold 4 | Isotropic epoch 50 | 0.59403 / 0.59772 | +0.00370 [-0.01179, +0.01895] | 3 | 1 | 0 | 16.22 / 17.26 | 17/18 |
+| 5/5 completed folds | Isotropic epoch 50 | 0.63449 / 0.63045 | -0.00404 [-0.00963, +0.00114] | 5 | 1 | 0 | 13.18 / 12.65 | 91/92 |
+| 5/5 completed folds | Boundary rescue | 0.57802 / 0.63045 | +0.05243 [+0.01966, +0.08623] | 5 | 2 | 0 | 23.98 / 12.65 | 91/92 |
+| Tumors below 5 mL | Isotropic epoch 50 | 0.58795 / 0.58273 | -0.00523 [-0.01710, +0.00579] | 2 | 0 | 0 | 10.07 / 10.25 | 28/29 |
+| Tumors below 5 mL | Boundary rescue | 0.47952 / 0.58273 | +0.10320 [+0.05035, +0.16082] | 2 | 0 | 0 | 21.40 / 10.25 | 28/29 |
+
+Across all five folds, epoch 50 retained higher mean Dice and had one fewer miss. Epoch 95 lowered matched HD95 by 0.53 mm on 91 scans. The fixed epoch-120 extension on folds 0 and 1 yielded no further mean Dice gain. [Epoch-120 results](TASK1_ISOTROPIC_EPOCH120.md)
