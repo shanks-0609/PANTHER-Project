@@ -16,4 +16,14 @@ The frozen 1 mm epoch-50 model missed four of 92 tumors. Both fixed donor rules 
 | Anisotropic continuation rescue | 0/3 |
 | Tumor-centered rescue | 0/3 |
 
+### Inference
+
+Coverage includes 3/3 joint misses and 92/92 scans.
+
+| Arm | Joint misses recovered | Added FP on recovered misses (mL total) | Added FP across completed scans (mL/scan) |
+| --- | ---: | ---: | ---: |
+| Wider crop | 0/3 | 0.00 | 2.60 |
+| Full MRI | 0/3 | 0.00 | 34.10 |
+| Mirroring | 0/3 | 0.00 | 0.33 |
+
 A recovery means any overlap with the reference. Added false-positive volume measures new voxels outside the reference relative to the frozen 1 mm prediction.
