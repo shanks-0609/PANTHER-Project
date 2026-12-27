@@ -97,7 +97,8 @@ def weight_smaller_tumors(loader, manifest, native_manifest):
 def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=None,
         tumor_centered=False, max_zero_overlap=None, manifest=MANIFEST, final_only=False,
         size_manifest=None, resume_lr=None, plans_identifier="Panther5GB", pretrained=None,
-        initial_lr=None, tumor_patch_fraction=None, train_loss_patience=None, experiment_root=None, seed=42):
+        initial_lr=None, tumor_patch_fraction=None, train_loss_patience=None, experiment_root=None, seed=42,
+        tumor_ce_weight=1.0):
     experiment = Path(mkdtemp(prefix=f"experiment-{epochs}-", dir=experiment_root or workspace))
     print(f"Experiment directory: {experiment}", flush=True)
     os.environ["nnUNet_raw"] = str(workspace / "raw")
@@ -134,6 +135,10 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
     if initial_lr is not None:
         trainer.initial_lr = initial_lr
     trainer.on_train_start()
+    if tumor_ce_weight != 1.0:
+        if spec["labels"] != {"background": 0, "tumor": 1, "pancreas": 2}:
+            raise ValueError("Tumor CE weighting requires the Task 1 class IDs")
+        trainer.loss.loss.ce.weight = torch.tensor([1., tumor_ce_weight, 1.], device=trainer.device)
     if pretrained:
         from nnunetv2.run.load_pretrained_weights import load_pretrained_weights
 
@@ -194,6 +199,7 @@ def run(workspace, epochs, resume=None, target_dice=None, min_epoch=1, patience=
               f"Continuing at epoch {completed_before + 1}, initial LR {starting_lr:.6f}.", flush=True)
     config = {
         "training_seed": seed,
+        "tumor_ce_weight": tumor_ce_weight,
         "nnunet_version": version("nnunetv2"),
         "training_updates_per_epoch": trainer.num_iterations_per_epoch,
         "patch_size_zyx": list(trainer.configuration_manager.patch_size),
@@ -342,6 +348,8 @@ if __name__ == "__main__":
     parser.add_argument("--experiment-root", type=Path,
                         help="Existing directory where experiment outputs will be written")
     parser.add_argument("--seed", type=int, default=42, help="Training seed for PyTorch and NumPy")
+    parser.add_argument("--tumor-ce-weight", type=float, default=1.0,
+                        help="Relative tumor-class weight in the cross-entropy term")
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--resume", type=Path, help="An experiment best.json with a resumable checkpoint")
     parser.add_argument("--target-dice", type=float)
@@ -367,6 +375,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not 0 <= args.seed < 2**32:
         parser.error("--seed must fit in an unsigned 32-bit integer")
+    if not np.isfinite(args.tumor_ce_weight) or args.tumor_ce_weight <= 0:
+        parser.error("--tumor-ce-weight must be finite and positive")
     if args.epochs < 1:
         parser.error("--epochs must be positive")
     if not 1 <= args.min_epoch <= args.epochs:
@@ -396,4 +406,4 @@ if __name__ == "__main__":
         args.split_manifest.resolve(), args.final_only, args.small_tumor_size_manifest, args.resume_lr,
         args.plans_identifier, args.pretrained, args.initial_lr, args.tumor_patch_fraction,
         args.train_loss_patience, args.experiment_root.resolve(strict=True) if args.experiment_root else None,
-        args.seed)
+        args.seed, args.tumor_ce_weight)
